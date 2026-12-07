@@ -16,7 +16,7 @@ use indexmap::IndexMap;
 
 use crate::{
 	Frame,
-	lattice::{Tiles, quadrants},
+	lattice::{Tile, Tiles, quadrants},
 	work::{Kind, Work},
 };
 
@@ -87,6 +87,71 @@ pub struct Inventory {
 	tiles: Tiles,
 	/// Per query, per tile.
 	swept: Vec<Vec<Branch>>,
+}
+impl Inventory {
+	/// What a pull at `reach` buys next: whether a page or a quadrant is behind a search is known only
+	/// once it is answered, so a pull asks again until none is lacking.
+	pub fn asks(&self, reach: Reach) -> Result<Vec<Ask>> {
+		let mut out = Vec::new();
+		for (q, i) in self.roots(reach)? {
+			q.walk(i, &mut |b, level| b.asks(level, reach, &mut out));
+		}
+		Ok(out)
+	}
+
+	/// What a pull at `reach` costs: what this round asks, what is expected, and the most it can.
+	pub fn quote(&self, reach: Reach) -> Result<Searches> {
+		let roots = self.roots(reach)?;
+		let mut at_most = 0;
+		for &(q, i) in &roots {
+			q.walk(i, &mut |b, level| at_most += b.most(level, reach));
+		}
+		// each root's: what this pull pays, and what asking it whole does; none when nothing of it was ever answered
+		let costs: Vec<Option<(f64, f64)>> = roots
+			.iter()
+			.map(|&(q, i)| {
+				let mut cost = Some((0., 0.));
+				q.walk(i, &mut |b, level| {
+					cost = match (cost, b.cost(level, reach, true), b.cost(level, reach, false)) {
+						(Some((n, f)), Some(dn), Some(df)) => Some((n + dn, f + df)),
+						_ => None,
+					};
+				});
+				cost
+			})
+			.collect();
+		let full: Vec<f64> = costs.iter().flatten().map(|c| c.1).collect();
+		let unheld = costs.iter().filter(|c| c.is_none()).count();
+		let paid: f64 = costs.iter().flatten().map(|c| c.0).sum();
+		let expected = match (unheld, full.is_empty()) {
+			(0, _) => Some(paid),
+			(_, true) => None,
+			(n, false) => Some(paid + n as f64 * full.iter().sum::<f64>() / full.len() as f64),
+		};
+		Ok(Searches {
+			first: self.asks(reach)?.len(),
+			expected,
+			at_most,
+		})
+	}
+
+	/// Each query's tiles a pull at `reach` starts from: those at its level that no ended search over
+	/// them answers.
+	fn roots(&self, reach: Reach) -> Result<Vec<(Swept<'_>, usize)>> {
+		reach.check()?;
+		let level = reach.precision.min(0);
+		ensure!(
+			level == 0 || self.tiles.nests,
+			"a ring's tiles overlap, and no coarser tile is made of them: precision {} is under 0",
+			reach.precision
+		);
+		Ok(self
+			.swept
+			.iter()
+			.map(|branches| Swept { tiles: &self.tiles.tiles, branches })
+			.flat_map(|q| (0..q.tiles.len()).filter(move |&i| q.tiles[i].level == level && !q.over(i)).map(move |i| (q, i)))
+			.collect())
+	}
 }
 
 /// The sweep, out of what the work dir and the queries cache hold. A pairing nobody ever harvested
@@ -213,99 +278,40 @@ pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> 
 	})
 }
 
-impl Inventory {
-	/// What a pull at `reach` buys next: whether a page or a quadrant is behind a search is known only
-	/// once it is answered, so a pull asks again until none is lacking.
-	pub fn asks(&self, reach: Reach) -> Result<Vec<Ask>> {
-		let mut out = Vec::new();
-		for (q, i) in self.roots(reach)? {
-			self.walk(q, i, &mut |b, level| b.asks(level, reach, &mut out));
-		}
-		Ok(out)
-	}
-
-	/// What a pull at `reach` costs: what this round asks, what is expected, and the most it can.
-	pub fn quote(&self, reach: Reach) -> Result<Searches> {
-		let roots = self.roots(reach)?;
-		let mut at_most = 0;
-		for &(q, i) in &roots {
-			self.walk(q, i, &mut |b, level| at_most += b.most(level, reach));
-		}
-		// each root's: what this pull pays, and what asking it whole does; none when nothing of it was ever answered
-		let costs: Vec<Option<(f64, f64)>> = roots
-			.iter()
-			.map(|&(q, i)| {
-				let mut cost = Some((0., 0.));
-				self.walk(q, i, &mut |b, level| {
-					cost = match (cost, b.cost(level, reach, true), b.cost(level, reach, false)) {
-						(Some((n, f)), Some(dn), Some(df)) => Some((n + dn, f + df)),
-						_ => None,
-					};
-				});
-				cost
-			})
-			.collect();
-		let full: Vec<f64> = costs.iter().flatten().map(|c| c.1).collect();
-		let unheld = costs.iter().filter(|c| c.is_none()).count();
-		let paid: f64 = costs.iter().flatten().map(|c| c.0).sum();
-		let expected = match (unheld, full.is_empty()) {
-			(0, _) => Some(paid),
-			(_, true) => None,
-			(n, false) => Some(paid + n as f64 * full.iter().sum::<f64>() / full.len() as f64),
-		};
-		Ok(Searches {
-			first: self.asks(reach)?.len(),
-			expected,
-			at_most,
-		})
-	}
-
-	/// Each query's tiles a pull at `reach` starts from: those at its level that no ended search over
-	/// them answers.
-	fn roots(&self, reach: Reach) -> Result<Vec<(usize, usize)>> {
-		reach.check()?;
-		let level = reach.precision.min(0);
-		ensure!(
-			level == 0 || self.tiles.nests,
-			"a ring's tiles overlap, and no coarser tile is made of them: precision {} is under 0",
-			reach.precision
-		);
-		Ok((0..self.swept.len())
-			.flat_map(|q| {
-				(0..self.tiles.tiles.len())
-					.filter(move |&i| self.tiles.tiles[i].level == level && !self.over(q, i))
-					.map(move |i| (q, i))
-			})
-			.collect())
-	}
-
-	/// An ended search of query `q` over tile `i` answers it.
-	fn over(&self, q: usize, i: usize) -> bool {
-		let mut at = self.tiles.tiles[i].up;
+/// One query's searches, a branch per tile.
+#[derive(Clone, Copy)]
+struct Swept<'a> {
+	tiles: &'a [Tile],
+	branches: &'a [Branch],
+}
+impl Swept<'_> {
+	/// An ended search over tile `i` answers it.
+	fn over(&self, i: usize) -> bool {
+		let mut at = self.tiles[i].up;
 		while let Some(t) = at {
-			let s = &self.swept[q][t].s;
+			let s = &self.branches[t].s;
 			if s.ended(s.fresh()) {
 				return true;
 			}
-			at = self.tiles.tiles[t].up;
+			at = self.tiles[t].up;
 		}
 		false
 	}
 
-	/// Tile `i`'s search of query `q` as a pull at its level walks it into `f`, by its tile, or below 0
-	/// by those under it when it holds nothing and each of them is held.
-	fn walk(&self, q: usize, i: usize, f: &mut impl FnMut(&Branch, i8)) {
-		let t = &self.tiles.tiles[i];
-		match t.level < 0 && self.swept[q][i].s.fresh() == 0 && t.kids.iter().all(|&k| self.whole(q, k)) {
-			true => t.kids.iter().for_each(|&k| self.walk(q, k, f)),
-			false => f(&self.swept[q][i], t.level),
+	/// Tile `i`'s search as a pull at its level walks it into `f`, by its tile, or below 0 by those
+	/// under it when it holds nothing and each of them is held.
+	fn walk(&self, i: usize, f: &mut impl FnMut(&Branch, i8)) {
+		let t = &self.tiles[i];
+		match t.level < 0 && self.branches[i].s.fresh() == 0 && t.kids.iter().all(|&k| self.whole(k)) {
+			true => t.kids.iter().for_each(|&k| self.walk(k, f)),
+			false => f(&self.branches[i], t.level),
 		}
 	}
 
-	/// Tile `i`'s search of query `q` is held, or every one under it is.
-	fn whole(&self, q: usize, i: usize) -> bool {
-		let t = &self.tiles.tiles[i];
-		self.swept[q][i].s.fresh() > 0 || (t.level < 0 && t.kids.iter().all(|&k| self.whole(q, k)))
+	/// Tile `i`'s search is held, or every one under it is.
+	fn whole(&self, i: usize) -> bool {
+		let t = &self.tiles[i];
+		self.branches[i].s.fresh() > 0 || (t.level < 0 && t.kids.iter().all(|&k| self.whole(k)))
 	}
 }
 

@@ -284,15 +284,6 @@ pub fn quadrants(n: &Node) -> [Node; 4] {
 	})
 }
 
-fn centre(t: Bbox) -> [f64; 2] {
-	[r7((t.lat[0] + t.lat[1]) / 2.), r7((t.lon[0] + t.lon[1]) / 2.)]
-}
-
-/// To 1e-7°, a centimetre.
-fn r7(v: f64) -> f64 {
-	(v * 1e7).round() / 1e7
-}
-
 /// What a study stands on: the circle it frames — a ranking's is its target's surroundings — and the
 /// lattice it asks from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -372,6 +363,15 @@ pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -
 			}
 		}
 	})
+}
+
+fn centre(t: Bbox) -> [f64; 2] {
+	[r7((t.lat[0] + t.lat[1]) / 2.), r7((t.lon[0] + t.lon[1]) / 2.)]
+}
+
+/// To 1e-7°, a centimetre.
+fn r7(v: f64) -> f64 {
+	(v * 1e7).round() / 1e7
 }
 
 /// The step that holds [`PEOPLE_PER_NODE`] at density `rho` (people per m²).

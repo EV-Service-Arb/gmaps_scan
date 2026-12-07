@@ -7,6 +7,8 @@ use gmaps_optimal_placement_core::{Area, Ask, Country, Definition, Model, Payloa
 
 use crate::{Answers, Dir, plumber};
 
+const WHOLE: Reach = Reach { depth: 3, precision: 0 };
+
 struct Pull {
 	dir: Dir,
 	held: Answers,
@@ -47,8 +49,6 @@ impl Pull {
 		gmaps_optimal_placement::load(&self.def).unwrap().build(&self.work(None)).unwrap()
 	}
 }
-
-const WHOLE: Reach = Reach { depth: 3, precision: 0 };
 
 /// `n` places, each `<tag>-<i>`, and a page behind them when `more`.
 fn page(tag: &str, n: usize, more: bool) -> serde_json::Value {
@@ -264,7 +264,7 @@ fn a_quote_is_what_is_certain_up_to_the_most_it_can_cost() {
 		"a tile and its quadrants, two pages each"
 	);
 
-	let half = n / 2;
+	let half = n.div_euclid(2);
 	for a in &first[..half] {
 		p.held.answer(a, page("half", 1, false), now);
 	}

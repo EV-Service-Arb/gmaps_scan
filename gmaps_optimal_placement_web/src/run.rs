@@ -130,14 +130,6 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 	}
 }
 
-/// Of a quote: what is expected, up to the most it can come to.
-fn searched(s: Searches) -> String {
-	match s.expected {
-		Some(e) => format!("≈{e:.0} Places searches, up to {}", s.at_most),
-		None => format!("{} Places searches, and whatever is behind them, up to {}", s.first, s.at_most),
-	}
-}
-
 /// How far a run reaches: pages per search, and the lattice's step.
 #[component]
 pub fn Reaching(state: State) -> impl IntoView {
@@ -322,6 +314,14 @@ pub fn Pull(state: State) -> impl IntoView {
 				}}
 			</div>
 		})
+	}
+}
+
+/// Of a quote: what is expected, up to the most it can come to.
+fn searched(s: Searches) -> String {
+	match s.expected {
+		Some(e) => format!("≈{e:.0} Places searches, up to {}", s.at_most),
+		None => format!("{} Places searches, and whatever is behind them, up to {}", s.first, s.at_most),
 	}
 }
 
