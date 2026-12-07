@@ -17,6 +17,44 @@ pub const MAX_RADIUS_M: f64 = 50_000.;
 pub const MAX_STEP_M: u32 = 10_000;
 pub const STEP_UNIT_M: u32 = 100;
 
+/// Of [`Reach::depth`]: Places hands back no page past the third.
+pub const MAX_DEPTH: u8 = 3;
+/// Of [`Reach::precision`], either way.
+pub const MAX_PRECISION: i8 = 2;
+
+/// How far a pull goes: how many pages of 20 each sweep search goes down, and its lattice's step
+/// × 2^-precision. A pull's, never a definition's: the same study is pulled at any reach.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reach {
+	/// Places bills per request, so a page of fewer than 20 costs what one of 20 does.
+	#[schemars(range(min = 1, max = 3))]
+	pub depth: u8,
+	/// Dyadic, so the lattices nest.
+	#[schemars(range(min = -2, max = 2))]
+	pub precision: i8,
+}
+impl Reach {
+	pub fn check(&self) -> Result<(), Invalid> {
+		match (1..=MAX_DEPTH).contains(&self.depth) && (-MAX_PRECISION..=MAX_PRECISION).contains(&self.precision) {
+			true => Ok(()),
+			false => Err(Invalid(format!("{self:?} is not a depth of 1 to {MAX_DEPTH} at a precision of ±{MAX_PRECISION}"))),
+		}
+	}
+}
+
+/// The searches a pull at a [`Reach`] buys.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct Searches {
+	/// This round's, which are certain: whether a page or a quadrant is behind one is known once it is answered.
+	pub first: usize,
+	/// What is held as it was answered, and each root nothing is held of at the mean of those that are;
+	/// none when no root is.
+	pub expected: Option<f64>,
+	/// Every tile to the precision, each to the depth.
+	pub at_most: usize,
+}
+
 /// A [`SEARCH_TEXT`] a study lacks: its host buys it, and keys it by [`SEARCH_TEXT`] and `body`.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

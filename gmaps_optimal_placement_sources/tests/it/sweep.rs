@@ -3,7 +3,7 @@
 use gmaps_optimal_placement_core::{Category, Country, Excluded, Gcid, Keyword, Node};
 use gmaps_optimal_placement_sources::{Frame, Work, poi};
 
-use crate::Answers;
+use crate::{Answers, WHOLE};
 
 fn plumber() -> Category {
 	Category {
@@ -46,7 +46,7 @@ fn a_full_tile_is_asked_no_further() {
 		.collect();
 	let mut asked = 0;
 	for page in 0..3 {
-		let asks = poi::cached(&plumber(), &nodes, &frame, &work).unwrap().asks;
+		let asks = poi::cached(&plumber(), nodes.to_vec().into(), &frame, &work).unwrap().asks(WHOLE).unwrap();
 		assert_eq!(asks.len(), nodes.len(), "page {page} is asked of each tile");
 		asked += asks.len();
 		for (t, a) in asks.iter().enumerate() {
@@ -57,8 +57,8 @@ fn a_full_tile_is_asked_no_further() {
 			held.answer(a, serde_json::json!({ "places": places, "nextPageToken": token }));
 		}
 	}
-	let inv = poi::cached(&plumber(), &nodes, &frame, &work).unwrap();
-	assert!(inv.asks.is_empty(), "{} more searches after three full pages", inv.asks.len());
+	let inv = poi::cached(&plumber(), nodes.to_vec().into(), &frame, &work).unwrap();
+	assert!(inv.asks(WHOLE).unwrap().is_empty(), "{} more searches after three full pages", inv.asks(WHOLE).unwrap().len());
 	assert_eq!(inv.calls, asked);
 	assert_eq!(inv.pois.len(), asked * 20);
 	assert!(inv.held.iter().all(|h| (h.asks, h.held) == (1, 1)), "each tile's one first page is held");

@@ -7,7 +7,7 @@
 //! lattice is its own — square, origin at its centre, step off its Core circle — whatever the study,
 //! so every study of that city asks the same tiles.
 use eyre::{Result, ensure};
-use gmaps_optimal_placement_core::{Area, Cover, Definition, Node, Sampling, grid::Bbox};
+use gmaps_optimal_placement_core::{Area, Cover, Definition, MAX_PRECISION, Node, Sampling, grid::Bbox};
 
 use crate::{Frame, GridSource, Work, frame::M_PER_DEG, grid};
 
@@ -38,9 +38,75 @@ impl Lattice {
 		(self.step_m / std::f64::consts::PI.sqrt() * 10.).round() / 10.
 	}
 
-	/// Every node whose tile meets `frame`.
-	pub fn covering(&self, frame: &Frame, work: &Work) -> Result<Vec<Node>> {
-		self.snapped(self.about(frame, 1).into_iter().filter(|n| frame.meets(n.tile)).collect(), work)
+	/// Every tile of the sweep over `frame`: the nodes whose tile meets it, then for a square lattice
+	/// each 2^k × 2^k block of them, its edges on theirs, to [`MAX_PRECISION`].
+	pub fn covering(&self, frame: &Frame, work: &Work) -> Result<Tiles> {
+		let Sampling::Lattice = self.sampling else {
+			let nodes = self.snapped(self.about(frame, 1).into_iter().filter(|n| frame.meets(n.tile)).collect(), work)?;
+			return Ok(Tiles::from(nodes));
+		};
+		let met: Vec<(i64, i64)> = self.span(frame, 1).filter(|&(i, j)| frame.meets(self.node(i, j).tile)).collect();
+		// a block's corners, which its tile is cut by, whether or not they meet the frame
+		let mut at = met.clone();
+		for k in 1..=MAX_PRECISION {
+			let w = 1 << k;
+			for &(i, j) in &met {
+				let (bi, bj) = (i.div_euclid(w) * w, j.div_euclid(w) * w);
+				for c in [(bi, bj), (bi + w - 1, bj + w - 1)] {
+					if !at.contains(&c) {
+						at.push(c);
+					}
+				}
+			}
+		}
+		let snapped = self.snapped(at.iter().map(|&(i, j)| self.node(i, j)).collect(), work)?;
+		let of = |c: (i64, i64)| snapped[at.iter().position(|a| *a == c).expect("every corner is among them")];
+		let mut tiles: Vec<Tile> = met
+			.iter()
+			.map(|&c| Tile {
+				node: of(c),
+				level: 0,
+				kids: Vec::new(),
+				up: None,
+			})
+			.collect();
+		// the tiles of the level before, by their indices
+		let mut finer: Vec<((i64, i64), usize)> = met.iter().copied().zip(0..).collect();
+		for k in 1..=MAX_PRECISION {
+			let w = 1 << k;
+			let mut blocks: Vec<((i64, i64), usize)> = Vec::new();
+			for &((i, j), t) in &finer {
+				let b = (i.div_euclid(w) * w, j.div_euclid(w) * w);
+				let up = match blocks.iter().find(|(c, _)| *c == b) {
+					Some((_, up)) => *up,
+					None => {
+						let (sw, ne) = (of(b), of((b.0 + w - 1, b.1 + w - 1)));
+						let tile = Bbox {
+							lat: [sw.tile.lat[0], ne.tile.lat[1]],
+							lon: [sw.tile.lon[0], ne.tile.lon[1]],
+						};
+						let scale = f64::from(w as u8);
+						tiles.push(Tile {
+							node: Node {
+								at: centre(tile),
+								tile,
+								step_m: self.step_m * scale,
+								raw_m: self.raw_m * scale,
+							},
+							level: -k,
+							kids: Vec::new(),
+							up: None,
+						});
+						blocks.push((b, tiles.len() - 1));
+						tiles.len() - 1
+					}
+				};
+				tiles[up].kids.push(t);
+				tiles[t].up = Some(up);
+			}
+			finer = blocks;
+		}
+		Ok(Tiles { tiles, nests: true })
 	}
 
 	/// Every node inside `frame`.
@@ -165,6 +231,66 @@ impl Lattice {
 	fn deg(&self) -> (f64, f64) {
 		(self.step_m / M_PER_DEG, self.step_m / (M_PER_DEG * self.origin[0].to_radians().cos()))
 	}
+}
+
+/// The tiles a sweep asks: level 0 first, the lattice's own, then each coarser level's.
+pub struct Tiles {
+	pub tiles: Vec<Tile>,
+	/// Whether a coarser level is here: a ring's tiles overlap and do not block together.
+	pub nests: bool,
+}
+impl From<Vec<Node>> for Tiles {
+	fn from(nodes: Vec<Node>) -> Self {
+		Self {
+			tiles: nodes
+				.into_iter()
+				.map(|node| Tile {
+					node,
+					level: 0,
+					kids: Vec::new(),
+					up: None,
+				})
+				.collect(),
+			nests: false,
+		}
+	}
+}
+
+/// A tile, `level` halvings of the lattice's step: below 0 a block of the tiles one level finer, its
+/// `kids`; `up` the block it is in.
+pub struct Tile {
+	pub node: Node,
+	pub level: i8,
+	pub kids: Vec<usize>,
+	pub up: Option<usize>,
+}
+
+/// A tile's four quadrants, south-west, south-east, north-west, north-east: cut at its middle, rounded
+/// as a node is, so each is the same bytes on every host and two of them share an edge to the bit.
+pub fn quadrants(n: &Node) -> [Node; 4] {
+	let mid = |v: [f64; 2]| r7((v[0] + v[1]) / 2.);
+	let (t, (lat, lon)) = (n.tile, (mid(n.tile.lat), mid(n.tile.lon)));
+	[(0, 0), (0, 1), (1, 0), (1, 1)].map(|(y, x)| {
+		let tile = Bbox {
+			lat: [[t.lat[0], lat][y], [lat, t.lat[1]][y]],
+			lon: [[t.lon[0], lon][x], [lon, t.lon[1]][x]],
+		};
+		Node {
+			at: centre(tile),
+			tile,
+			step_m: n.step_m / 2.,
+			raw_m: n.raw_m / 2.,
+		}
+	})
+}
+
+fn centre(t: Bbox) -> [f64; 2] {
+	[r7((t.lat[0] + t.lat[1]) / 2.), r7((t.lon[0] + t.lon[1]) / 2.)]
+}
+
+/// To 1e-7°, a centimetre.
+fn r7(v: f64) -> f64 {
+	(v * 1e7).round() / 1e7
 }
 
 /// What a study stands on: the circle it frames — a ranking's is its target's surroundings — and the

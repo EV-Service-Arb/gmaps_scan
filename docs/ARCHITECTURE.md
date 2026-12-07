@@ -146,12 +146,30 @@ a lattice whose unrounded step is within a twentieth of that of the held node ne
 its step, so a new grid vintage asks what the old one bought. An answer asked with another mask than
 it was kept with is an error.
 
-A pull is its host's. It calls `asks` — the first unanswered page of each search — buys those, and
-asks again, since whether another page is behind one is known only once it is answered; once none is
-lacking it calls `build`. Placement never counts a purchase.
+A pull is its host's, at a `Reach` it chooses and no definition carries: a depth, the pages of 20 each
+sweep search goes down, and a precision p, its lattice's step × 2^-p. The tiles of level p nest in level
+0's, which is the lattice above, bit for bit:
+
+```
+level -1: 2 × 2 tiles of level 0, edges on theirs      a search over a tile, as held:
+level  0: the lattice                                    ended (nothing behind, short of 60) → answers every tile under it
+level +1: a tile's quadrants                             cut short (the depth, or 60)        → refined, to level p
+                                                         none                                → its first page is asked
+```
+
+A pull at p ≥ 0 starts from level 0 and refines only where a search was cut short; at p < 0 from level
+p, unless every tile under one is held. `build` reads every level held, whatever the reach: the
+competitors are what any of it found, and an ordering only one as Google handed it back. A ranking and
+the probe stand on level 0 alone, one page each.
+
+The host calls `asks` — what the study lacks next — buys those, and asks again, since whether a page or
+a quadrant is behind one is known only once it is answered; once none is lacking it calls `build`.
+`quote` is what it comes to: this round's searches, which are certain; the most it can, every tile to
+the precision at the depth; and between them what is expected, what is held as it was answered and
+each root nothing is held of at the mean of those that are. Placement never counts a purchase.
 
 A study run in the CLI's GUI is the CLI's pull of its whole `Definition` of Google Places, at settings'
-`places_key`. It buys what the cache lacks, and asks again of what it holds: everything, what is older
+`places_key`, and at the reach the GUI picks, settings' `depth` and `precision` until it does. It buys what the cache lacks, and asks again of what it holds: everything, what is older
 than the GUI says, or nothing. It tells each round and each search of it answered as it goes, by the node
 (`Ask.node`) it is asked from, so the GUI shows a pull node by node while it runs.
 

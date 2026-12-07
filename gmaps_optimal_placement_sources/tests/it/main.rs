@@ -5,8 +5,11 @@ mod tiers;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::SystemTime};
 
-use gmaps_optimal_placement_core::{Ask, Node, grid::Bbox};
+use gmaps_optimal_placement_core::{Ask, Node, Reach, grid::Bbox};
 use gmaps_optimal_placement_sources::Held;
+
+/// The sweep as it was before a pull could choose: every page, the lattice's own step.
+const WHOLE: Reach = Reach { depth: 3, precision: 0 };
 
 /// Answers a test hands in as the host would have bought them, fetched now.
 #[derive(Clone, Default)]

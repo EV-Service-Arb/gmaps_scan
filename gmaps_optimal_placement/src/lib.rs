@@ -7,12 +7,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eyre::{Result, WrapErr, bail, ensure};
 use gmaps_optimal_placement_core::{
-	Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, RankOut, SamplingOut, Scale, Target, TierOut,
+	Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, RankOut, Reach, SamplingOut, Scale, Searches, Target,
+	TierOut,
 	model::CUTOFF,
 	payload::{self, PAST},
 	rank::{self, Biz, Feats, Rank},
 };
-use gmaps_optimal_placement_sources::{Frame, GridSource, Ground, Lattice, grid, lattice, poi, probe};
+use gmaps_optimal_placement_sources::{
+	Frame, GridSource, Ground, Lattice, grid,
+	lattice::{self, Tiles},
+	poi, probe,
+};
 pub use gmaps_optimal_placement_sources::{Held, Ranking, Region, Work};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -61,12 +66,13 @@ impl Study {
 	/// The circle drawn and the nodes asked from: a ranking's are the nodes inside its frame.
 	fn sampled(&self, work: &Work) -> Result<Sampled> {
 		let Ground { frame, lattice } = lattice::ground(&self.def, self.grid.source, self.grid.vintage, work)?;
-		let nodes = match self.def.target {
+		let tiles = match self.def.target {
 			None => lattice.covering(&frame, work)?,
-			Some(_) => lattice.within(&frame, work)?,
+			Some(_) => lattice.within(&frame, work)?.into(),
 		};
+		let nodes: Vec<Node> = tiles.tiles.iter().take_while(|t| t.level == 0).map(|t| t.node).collect();
 		ensure!(!nodes.is_empty(), "{} stands on no node of its lattice", self.name);
-		Ok(Sampled { frame, lattice, nodes })
+		Ok(Sampled { frame, lattice, nodes, tiles })
 	}
 
 	/// Fails on the first expression that does not hold against the source's columns, before any
@@ -117,7 +123,8 @@ impl Study {
 			.ok_or_else(|| eyre::eyre!("{} is an area on its own, with no competitor to order", self.name))?;
 		let s = self.sampled(work)?;
 		let cells = self.cells(&s.frame, work)?;
-		let inv = poi::cached(c, &s.nodes, &s.frame, work)?;
+		let inv = poi::cached(c, s.tiles, &s.frame, work)?;
+		let s = Sampled { tiles: Vec::new().into(), ..s };
 		let mut obs = match self.def.target {
 			None => inv.obs,
 			Some(_) => Vec::new(),
@@ -135,17 +142,42 @@ impl Study {
 		}))
 	}
 
-	/// The Places searches this study lacks, the first page of each; none for an area on its own. A
-	/// ranking buys only its node searches. Whether another page is behind one is known only once it
-	/// is answered, so a pull asks again until none is lacking.
-	pub fn asks(&self, work: &Work) -> Result<Vec<Ask>> {
+	/// The Places searches a pull of this study at `reach` buys next; none for an area on its own.
+	/// Whether a page or a quadrant is behind one is known only once it is answered, so a pull asks
+	/// again until none is lacking. A ranking buys one page of each of its node searches, whatever the reach.
+	pub fn asks(&self, work: &Work, reach: Reach) -> Result<Vec<Ask>> {
+		reach.check()?;
 		self.keep(work)?;
 		let Some(c) = &self.def.category else { return Ok(Vec::new()) };
 		let s = self.sampled(work)?;
-		Ok(match self.def.target {
-			None => poi::cached(c, &s.nodes, &s.frame, work)?.asks,
-			Some(_) => lacking(probe::cached(work, &plan(c, &s))?),
-		})
+		match self.def.target {
+			None => poi::cached(c, s.tiles, &s.frame, work)?.asks(reach),
+			Some(_) => Ok(lacking(probe::cached(work, &plan(c, &s))?)),
+		}
+	}
+
+	/// What a pull of this study at `reach` buys, as [`asks`](Self::asks) does.
+	pub fn quote(&self, work: &Work, reach: Reach) -> Result<Searches> {
+		reach.check()?;
+		let Some(c) = &self.def.category else {
+			return Ok(Searches {
+				first: 0,
+				expected: Some(0.),
+				at_most: 0,
+			});
+		};
+		let s = self.sampled(work)?;
+		match self.def.target {
+			None => poi::cached(c, s.tiles, &s.frame, work)?.quote(reach),
+			Some(_) => {
+				let n = lacking(probe::cached(work, &plan(c, &s))?).len();
+				Ok(Searches {
+					first: n,
+					expected: Some(n as f64),
+					at_most: n,
+				})
+			}
+		}
 	}
 
 	/// Out of what is held: a study whose searches are not all there opens on what is, and its notice
@@ -163,6 +195,13 @@ impl Study {
 				ring.push(round1(p[1], 5));
 			}
 		}
+		let Sampled { frame, lattice, nodes, tiles } = s;
+		let s = Sampled {
+			frame,
+			lattice,
+			nodes,
+			tiles: Vec::new().into(),
+		};
 		let mut sampling = SamplingOut {
 			step_m: s.lattice.step_m(),
 			own: self.def.area.step_m().is_some(),
@@ -187,12 +226,12 @@ impl Study {
 		let (trade, rank, notice) = match &self.def.category {
 			None => (None, None, None),
 			Some(c) => {
-				let inv = poi::cached(c, &s.nodes, &s.frame, work)?;
+				let inv = poi::cached(c, tiles, &s.frame, work)?;
 				let asked = probe::cached(work, &plan(c, &s))?;
 				let (missing, rank) = match &self.def.target {
 					None => {
 						sampling.held = Some(inv.held.clone());
-						(inv.asks.len(), None)
+						(inv.held.iter().map(|h| h.asks - h.held).sum(), None)
 					}
 					Some(t) => {
 						sampling.held = Some(probe::held(&asked, terms(c).len()));
@@ -201,9 +240,9 @@ impl Study {
 				};
 				let notice = (missing > 0).then(|| Notice {
 					text: match inv.pois.len() {
-						0 => format!("At least {missing} Places searches this study is built from are not held, and a pull buys them. {EMPTY}"),
+						0 => format!("{missing} of the Places searches this study is built from hold nothing, and a pull buys them. {EMPTY}"),
 						n => format!(
-							"At least {missing} Places searches this study is built from are not held, and a pull buys them. The {n} competitors on this map are the part of the sweep that is."
+							"{missing} of the Places searches this study is built from hold nothing, and a pull buys them. The {n} competitors on this map are the part of the sweep that is."
 						),
 					},
 					missing: Some(missing),
@@ -316,11 +355,12 @@ fn base(country: Country) -> Result<Base> {
 	Ok(base)
 }
 
-/// What a study frames and asks from.
+/// What a study frames and asks from: its lattice's nodes, and every tile its sweep asks.
 struct Sampled {
 	frame: Frame,
 	lattice: Lattice,
 	nodes: Vec<Node>,
+	tiles: Tiles,
 }
 
 /// One search per node and weighted term, from the node, at the lattice's bias.

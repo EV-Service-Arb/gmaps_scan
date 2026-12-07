@@ -23,7 +23,7 @@ use axum::{
 use eyre::{Result, WrapErr};
 use futures_util::{Stream, stream};
 use gmaps_optimal_placement::Work;
-use gmaps_optimal_placement_core::{Area, Category, Country, Definition, Target};
+use gmaps_optimal_placement_core::{Area, Category, Country, Definition, Reach, Target};
 use leptos::prelude::*;
 use strum::VariantArray;
 use tokio::{
@@ -32,7 +32,7 @@ use tokio::{
 };
 use v_utils::Timeframe;
 
-use crate::run::{Again, Buyer, Progress};
+use crate::run::{Buyer, Order, Progress};
 
 /// A `Work` per build: the CLI's holds a sqlite connection, which does not cross threads.
 pub type Works = Arc<dyn Fn() -> Result<Work> + Send + Sync>;
@@ -50,7 +50,8 @@ type Shared = Arc<RwLock<Pool>>;
 /// definition a host kept, whose areas are the location axis and whose targets are the rankings.
 /// `site` is where `wasm-bindgen` put the client, as `pkg/`. `open` opens the page in the default
 /// browser, and the server and the pages on it then end together. `certain`: a run is not
-/// confirmed, and the panel may pull. `old`: how far back is old, until the page says otherwise.
+/// confirmed, and the panel may pull. `old`: how far back is old, and `reach` how far a run goes,
+/// until the page says otherwise.
 #[expect(clippy::too_many_arguments, reason = "the CLI's one call")]
 pub fn serve(
 	addr: SocketAddr,
@@ -62,6 +63,7 @@ pub fn serve(
 	buyer: Arc<dyn Buyer>,
 	certain: bool,
 	old: Timeframe,
+	reach: Reach,
 	open: bool,
 ) -> Result<()> {
 	let pkg = site.join("pkg");
@@ -102,6 +104,7 @@ pub fn serve(
 					"countries": Country::VARIANTS,
 					"certain": certain,
 					"old": old,
+					"reach": reach,
 				})
 				.to_string(),
 			)
@@ -126,19 +129,19 @@ pub fn serve(
 		)
 		.route(
 			"/quote/{category}/{location}",
-			post(move |UrlPath((c, l)): UrlPath<(String, String)>, headers: HeaderMap| {
+			post(move |UrlPath((c, l)): UrlPath<(String, String)>, headers: HeaderMap, Json(reach): Json<Reach>| {
 				let (pool, buyer, ours) = quoted.clone();
 				async move {
 					ours_only(&ours, &headers)?;
 					let (def, ..) = served(&pool, &(Some(c), l))?;
-					let quote = blocking(format!("pricing {}", def.name()), move || Ok(serde_json::to_vec(&buyer.quote(&def)?)?)).await?;
+					let quote = blocking(format!("pricing {}", def.name()), move || Ok(serde_json::to_vec(&buyer.quote(&def, reach)?)?)).await?;
 					Ok::<_, (StatusCode, String)>(json(quote))
 				}
 			}),
 		)
 		.route(
 			"/run/{category}/{location}",
-			post(move |UrlPath((c, l)): UrlPath<(String, String)>, headers: HeaderMap, Json(again): Json<Again>| {
+			post(move |UrlPath((c, l)): UrlPath<(String, String)>, headers: HeaderMap, Json(order): Json<Order>| {
 				let (pool, works, buyer, ours) = ran.clone();
 				async move {
 					ours_only(&ours, &headers)?;
@@ -147,7 +150,7 @@ pub fn serve(
 					// the slot goes with it: a page that left does not stop a run
 					let payload = blocking(format!("running {}", def.name()), move || {
 						pulling.send_replace(Some(Progress::default()));
-						let ran = buyer.run(&def, again, &mut |t| pulling.send_modify(|p| p.as_mut().expect("set before the run").hear(t)));
+						let ran = buyer.run(&def, order, &mut |t| pulling.send_modify(|p| p.as_mut().expect("set before the run").hear(t)));
 						pulling.send_replace(None);
 						ran?;
 						let payload = build(&def, &works)?;

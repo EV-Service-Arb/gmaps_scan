@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use gmaps_optimal_placement_core::{Additional, Category, Country, Excluded, Gcid, Keyword, LatLng, Node};
 use gmaps_optimal_placement_sources::{Frame, Work, poi};
 
-use crate::Answers;
+use crate::{Answers, WHOLE};
 
 const AT: LatLng = LatLng { lat: 45.7797, lng: 3.0863 };
 
@@ -73,7 +73,7 @@ fn a_competitor_is_tiered_by_the_search_that_found_it() {
 	}];
 	let work = Work::at(&dir, Box::new(held.clone()));
 
-	let asked = poi::cached(&category, &node, &frame, &work).unwrap().asks;
+	let asked = poi::cached(&category, node.to_vec().into(), &frame, &work).unwrap().asks(WHOLE).unwrap();
 	let mut queries: Vec<String> = Vec::new();
 	for a in &asked {
 		let q = serde_json::from_str::<serde_json::Value>(&a.body).unwrap()["textQuery"].as_str().unwrap().to_owned();
@@ -106,8 +106,8 @@ fn a_competitor_is_tiered_by_the_search_that_found_it() {
 		held.answer(a, serde_json::json!({ "places": answers[q.as_str()] }));
 	}
 
-	let inv = poi::cached(&category, &node, &frame, &work).unwrap();
-	assert!(inv.asks.is_empty(), "every search is answered: {:?}", inv.asks);
+	let inv = poi::cached(&category, node.to_vec().into(), &frame, &work).unwrap();
+	assert!(inv.asks(WHOLE).unwrap().is_empty(), "every search is answered: {:?}", inv.asks(WHOLE).unwrap());
 	let tiers: BTreeMap<&str, &str> = inv.pois.iter().map(|p| (p.id.as_str(), p.tier.as_str())).collect();
 	assert_eq!(
 		tiers,

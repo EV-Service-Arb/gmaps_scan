@@ -14,7 +14,7 @@ use std::{
 use clap::{Parser, Subcommand, ValueEnum};
 use eyre::{Result, WrapErr};
 use gmaps_optimal_placement::{Base, Work};
-use gmaps_optimal_placement_core::{Area, Category, Definition};
+use gmaps_optimal_placement_core::{Area, Category, Definition, Reach};
 use gmaps_optimal_placement_rank::{League, Observed, Ordering, fit, pooled};
 use settings::{AppConfig, SettingsCommand, SettingsFlags};
 use sha2::{Digest, Sha256};
@@ -142,6 +142,11 @@ fn main() -> Result<()> {
 			let studied = studied(&work.path().join("studies"))?;
 			let categories = categories(&of, &studied)?;
 			let (works, old): (gmaps_optimal_placement_web::Works, _) = (Arc::new(works), cfg.age.inventory);
+			let reach = Reach {
+				depth: cfg.depth,
+				precision: cfg.precision,
+			};
+			reach.check().wrap_err("settings' depth and precision")?;
 			let buyer = Arc::new(places::Places {
 				key: cfg.places_key,
 				cache: cfg.queries_cache,
@@ -149,7 +154,7 @@ fn main() -> Result<()> {
 				works: works.clone(),
 				turn: Mutex::default(),
 			});
-			gmaps_optimal_placement_web::serve(SocketAddr::from(([127, 0, 0, 1], port)), site, key, categories, studied, works, buyer, certain, old, open)
+			gmaps_optimal_placement_web::serve(SocketAddr::from(([127, 0, 0, 1], port)), site, key, categories, studied, works, buyer, certain, old, reach, open)
 		}
 		Cmd::Misc { country, tally, per, floor, out } => {
 			let compiled = gmaps_optimal_placement_misc::compile(country, tally, &per, floor, &work)?;

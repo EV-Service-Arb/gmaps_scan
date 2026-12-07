@@ -22,6 +22,10 @@ pub struct AppConfig {
 	pub maps_key: Option<String>,
 	/// A Places API key, which buys what a study run in the GUI lacks.
 	pub places_key: Option<String>,
+	/// Pages of 20 each search of a run goes down, 1 to 3, until the GUI says otherwise.
+	pub depth: u8,
+	/// A run's lattice step × 2^-precision, -2 to 2, until the GUI says otherwise.
+	pub precision: i8,
 }
 
 /// How old an answer may get before the map says so. Nothing is evicted and nothing is refetched:

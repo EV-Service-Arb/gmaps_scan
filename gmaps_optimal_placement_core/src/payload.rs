@@ -37,7 +37,7 @@ pub struct Payload {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 pub struct Notice {
 	pub text: String,
-	/// Searches the work dir is missing and nobody bought — at least this many. Set when that is
+	/// Searches of the lattice nothing is held over: neither theirs nor one over their tile. Set when that is
 	/// the reason.
 	pub missing: Option<usize>,
 }

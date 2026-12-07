@@ -69,6 +69,8 @@ pub struct State {
 	pub certain: RwSignal<bool>,
 	/// A run is under way.
 	pub running: RwSignal<bool>,
+	/// How far a run reaches; the server says where it starts.
+	pub reach: RwSignal<Option<gmaps_optimal_placement_core::Reach>>,
 	/// What the run under way has done so far, and of which study.
 	pub(crate) pulling: RwSignal<Option<(At, crate::run::Progress)>>,
 	/// How far back is old, as typed: a `Timeframe`, when it parses. Global, like the opacity.
@@ -136,6 +138,7 @@ impl State {
 			confirm: RwSignal::new(None),
 			certain: RwSignal::new(false),
 			running: RwSignal::new(false),
+			reach: RwSignal::new(None),
 			pulling: RwSignal::new(None),
 			older: RwSignal::new(String::new()), // the server says
 			settings: RwSignal::new(false),
@@ -844,7 +847,7 @@ mod imp {
 	use super::{State, Tab};
 	use crate::{
 		pins::Pin,
-		run::{Again, Progress, Quote},
+		run::{Again, Order, Progress, Quote},
 		tabs::Pool,
 	};
 
@@ -1010,6 +1013,7 @@ mod imp {
 		countries: Vec<String>,
 		certain: bool,
 		old: String,
+		reach: gmaps_optimal_placement_core::Reach,
 	}
 
 	#[derive(serde::Deserialize)]
@@ -1030,6 +1034,7 @@ mod imp {
 		s.countries.set(served.countries);
 		s.certain.set(served.certain);
 		s.older.set(served.old);
+		s.reach.set(Some(served.reach));
 		match crate::tabs::load_keys().await {
 			Ok(Some(k)) => s.keys.set(k),
 			Ok(None) => {}
@@ -1173,7 +1178,8 @@ mod imp {
 		wasm_bindgen_futures::spawn_local(async move {
 			let trade = at.0.clone().expect("Run is disabled without a category");
 			s.banner.set(Some(format!("pricing {} …", named(&at))));
-			let quote = text(gloo_net::http::Request::post(&pair("quote", &trade, &at.1)).build())
+			let reach = s.reach.get_untracked().expect("set at boot, before any study is open");
+			let quote = text(gloo_net::http::Request::post(&pair("quote", &trade, &at.1)).json(&reach))
 				.await
 				.and_then(|json| serde_json::from_str::<Quote>(&json).map_err(|e| format!("it did not parse — {e}")));
 			match quote {
@@ -1203,7 +1209,8 @@ mod imp {
 				})
 			};
 			heard.set_onmessage(Some(on.as_ref().unchecked_ref()));
-			let answer = text(gloo_net::http::Request::post(&pair("run", &trade, &at.1)).json(&again)).await;
+			let reach = s.reach.get_untracked().expect("set at boot, before any study is open");
+			let answer = text(gloo_net::http::Request::post(&pair("run", &trade, &at.1)).json(&Order { reach, again })).await;
 			heard.close();
 			drop(on);
 			s.pulling.set(None);

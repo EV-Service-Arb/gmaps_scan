@@ -1,12 +1,22 @@
 //! Competitor inventory: whoever is already selling the service in the area.
+//!
+//! ```text
+//! a search over a tile, as held:
+//!   ended (no page behind, short of 60) → answers the tile and every tile under it
+//!   cut short (at the depth, or at 60)  → a finer pull asks its quadrants
+//!   none                                → its first page is asked
+//! a pull at precision p starts from the tiles of level min(p, 0), unless an ended one over them answers
+//! them, or below 0 every tile under one is held: then from those
+//! ```
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eyre::{Result, WrapErr, bail, ensure};
-use gmaps_optimal_placement_core::{Ask, Category, HeldOut, Node, grid::Bbox, payload::Poi, trade_keyword};
+use gmaps_optimal_placement_core::{Ask, Category, HeldOut, MAX_DEPTH, Node, Reach, Searches, grid::Bbox, payload::Poi, trade_keyword};
 use indexmap::IndexMap;
 
 use crate::{
 	Frame,
+	lattice::{Tiles, quadrants},
 	work::{Kind, Work},
 };
 
@@ -15,10 +25,8 @@ use crate::{
 const FIELDS: &str = "places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,\
 	places.types,places.primaryType,places.primaryTypeDisplayName,places.businessStatus,places.websiteUri,places.nationalPhoneNumber,nextPageToken";
 /// Of twenty each: what one text search will hand back.
-const PAGES: usize = 3;
-
-/// A search's hits in rank order: each place's id, its answer, and when that answer was fetched.
-type Hits = Vec<(String, serde_json::Value, SystemTime)>;
+const PAGES: usize = MAX_DEPTH as usize;
+const PAGE: usize = 20;
 
 /// What the sweep asks, each with the index into [`tiers`] of the tier what it returns is filed under:
 /// the trade's name and every keyword but the one that is that name, then each additional's name.
@@ -67,17 +75,18 @@ pub enum Region {
 	Node([f64; 2], f64),
 }
 
-/// The competitors, and every ordering the search that found them handed back.
+/// The competitors, every ordering the searches that found them handed back, and what each search
+/// holds over every tile.
 pub struct Inventory {
 	pub pois: Vec<Poi>,
 	pub obs: Vec<Ranking>,
-	/// The first page of each search this found no answer for, which is what a pull buys next:
-	/// whether another is behind it is known only once it is answered.
-	pub asks: Vec<Ask>,
 	/// Pages this was answered with: what a pull asks again, if every tile fills as it did.
 	pub calls: usize,
-	/// Of each node's first pages, what is held.
+	/// Of each level-0 node's searches, those held over it.
 	pub held: Vec<HeldOut>,
+	tiles: Tiles,
+	/// Per query, per tile.
+	swept: Vec<Vec<Branch>>,
 }
 
 /// The sweep, out of what the work dir and the queries cache hold. A pairing nobody ever harvested
@@ -85,36 +94,44 @@ pub struct Inventory {
 ///
 /// A place is a competitor of the first tier whose search found it ([`queries`]), unless its name
 /// holds an excluded word or its primary type is an excluded one. Places shows no Business Profile
-/// category, so which search found a place is all that says what it is filed under.
-pub fn cached(category: &Category, nodes: &[Node], frame: &Frame, work: &Work) -> Result<Inventory> {
+/// category, so which search found a place is all that says what it is filed under. Every tile's
+/// answer is read, whatever its level; an ordering is only ever one as Google handed it back.
+pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> Result<Inventory> {
 	let tiers = tiers(category)?;
 	let queries = queries(category)?;
 	let start = work.calls(Kind::Inventory);
-	let mut held: Vec<Held> = vec![Held::default(); nodes.len()];
 	// each place, when it was last seen, and the tier of the first search that found it
 	let mut raw: IndexMap<String, (serde_json::Value, SystemTime, usize)> = IndexMap::new();
-	let (mut obs, mut asks) = (Vec::new(), Vec::new());
+	let (mut obs, mut swept) = (Vec::new(), Vec::new());
 	for (q, tier) in &queries {
 		let (before, spent) = (raw.len(), work.calls(Kind::Inventory));
-		for (node, held) in nodes.iter().zip(&mut held) {
-			let bbox = node.tile;
-			let Searched { hits: page, lacks, first } = search_text(work, &ask(q, bbox), *node, FIELDS, PAGES, Kind::Inventory).wrap_err_with(|| format!("sweeping {q:?}"))?;
-			held.of(first);
-			asks.extend(lacks);
-			// an ordering of nothing identifies nothing, and it is also what a tile that was never harvested looks like
-			if page.is_empty() {
-				continue;
-			}
-			obs.push(Ranking {
-				from: Region::Tile(bbox),
-				term: q.clone(),
-				ids: page.iter().map(|(id, ..)| id.clone()).collect(),
+		let branches: Vec<Branch> = tiles
+			.tiles
+			.iter()
+			.map(|t| Branch::read(work, q, t.node, t.level))
+			.collect::<Result<_>>()
+			.wrap_err_with(|| format!("sweeping {q:?}"))?;
+		for b in &branches {
+			b.each(&mut |b| {
+				let fresh: Vec<&Page> = b.s.pages.iter().take_while(|p| p.fresh).collect();
+				// an ordering of nothing identifies nothing, and it is also what a tile that was never harvested looks like
+				if fresh.iter().all(|p| p.hits.is_empty()) {
+					return;
+				}
+				obs.push(Ranking {
+					from: Region::Tile(b.node.tile),
+					term: q.clone(),
+					ids: fresh.iter().flat_map(|p| p.hits.iter().map(|(id, _)| id.clone())).collect(),
+				});
+				// the freshest answer naming a place is what it is known as of
+				for p in fresh {
+					for (id, v) in &p.hits {
+						raw.entry(id.clone()).and_modify(|e| e.1 = e.1.max(p.at)).or_insert((v.clone(), p.at, *tier));
+					}
+				}
 			});
-			// the freshest answer naming a place is what it is known as of
-			for (id, p, at) in page {
-				raw.entry(id).and_modify(|e| e.1 = e.1.max(at)).or_insert((p, at, *tier));
-			}
 		}
+		swept.push(branches);
 		// new, not returned: the queries overlap by design, and what the eighth one adds over the seven
 		// before it is what says whether it earns its calls
 		eprintln!("  {q:?}: {} new of {} calls, {} orderings", raw.len() - before, work.calls(Kind::Inventory) - spent, obs.len(),);
@@ -166,20 +183,229 @@ pub fn cached(category: &Category, nodes: &[Node], frame: &Frame, work: &Work) -
 		});
 	}
 	out.sort_by(|a, b| b.n_rev.total_cmp(&a.n_rev));
-	eprintln!(
-		"places: {} raw over {} searches ({} lacking), {calls} calls, {} kept",
-		raw.len(),
-		obs.len(),
-		asks.len(),
-		out.len()
-	);
+	eprintln!("places: {} raw over {} searches, {calls} calls, {} kept", raw.len(), obs.len(), out.len());
+	let held = (0..tiles.tiles.iter().take_while(|t| t.level == 0).count())
+		.map(|i| {
+			let mut h = Held::default();
+			for branches in &swept {
+				// the first held of the tile and each over it
+				let mut at = Some(i);
+				let mut fetched = None;
+				while let Some(t) = at {
+					if let Some(p) = branches[t].s.pages.first().filter(|p| p.fresh) {
+						fetched = Some(p.at);
+						break;
+					}
+					at = tiles.tiles[t].up;
+				}
+				h.of(fetched);
+			}
+			h.out(queries.len())
+		})
+		.collect();
 	Ok(Inventory {
 		pois: out,
 		obs,
-		asks,
 		calls,
-		held: held.into_iter().map(|h| h.out(queries.len())).collect(),
+		held,
+		tiles,
+		swept,
 	})
+}
+
+impl Inventory {
+	/// What a pull at `reach` buys next: whether a page or a quadrant is behind a search is known only
+	/// once it is answered, so a pull asks again until none is lacking.
+	pub fn asks(&self, reach: Reach) -> Result<Vec<Ask>> {
+		let mut out = Vec::new();
+		for (q, i) in self.roots(reach)? {
+			self.walk(q, i, &mut |b, level| b.asks(level, reach, &mut out));
+		}
+		Ok(out)
+	}
+
+	/// What a pull at `reach` costs: what this round asks, what is expected, and the most it can.
+	pub fn quote(&self, reach: Reach) -> Result<Searches> {
+		let roots = self.roots(reach)?;
+		let mut at_most = 0;
+		for &(q, i) in &roots {
+			self.walk(q, i, &mut |b, level| at_most += b.most(level, reach));
+		}
+		// each root's: what this pull pays, and what asking it whole does; none when nothing of it was ever answered
+		let costs: Vec<Option<(f64, f64)>> = roots
+			.iter()
+			.map(|&(q, i)| {
+				let mut cost = Some((0., 0.));
+				self.walk(q, i, &mut |b, level| {
+					cost = match (cost, b.cost(level, reach, true), b.cost(level, reach, false)) {
+						(Some((n, f)), Some(dn), Some(df)) => Some((n + dn, f + df)),
+						_ => None,
+					};
+				});
+				cost
+			})
+			.collect();
+		let full: Vec<f64> = costs.iter().flatten().map(|c| c.1).collect();
+		let unheld = costs.iter().filter(|c| c.is_none()).count();
+		let paid: f64 = costs.iter().flatten().map(|c| c.0).sum();
+		let expected = match (unheld, full.is_empty()) {
+			(0, _) => Some(paid),
+			(_, true) => None,
+			(n, false) => Some(paid + n as f64 * full.iter().sum::<f64>() / full.len() as f64),
+		};
+		Ok(Searches {
+			first: self.asks(reach)?.len(),
+			expected,
+			at_most,
+		})
+	}
+
+	/// Each query's tiles a pull at `reach` starts from: those at its level that no ended search over
+	/// them answers.
+	fn roots(&self, reach: Reach) -> Result<Vec<(usize, usize)>> {
+		reach.check()?;
+		let level = reach.precision.min(0);
+		ensure!(
+			level == 0 || self.tiles.nests,
+			"a ring's tiles overlap, and no coarser tile is made of them: precision {} is under 0",
+			reach.precision
+		);
+		Ok((0..self.swept.len())
+			.flat_map(|q| {
+				(0..self.tiles.tiles.len())
+					.filter(move |&i| self.tiles.tiles[i].level == level && !self.over(q, i))
+					.map(move |i| (q, i))
+			})
+			.collect())
+	}
+
+	/// An ended search of query `q` over tile `i` answers it.
+	fn over(&self, q: usize, i: usize) -> bool {
+		let mut at = self.tiles.tiles[i].up;
+		while let Some(t) = at {
+			let s = &self.swept[q][t].s;
+			if s.ended(s.fresh()) {
+				return true;
+			}
+			at = self.tiles.tiles[t].up;
+		}
+		false
+	}
+
+	/// Tile `i`'s search of query `q` as a pull at its level walks it into `f`, by its tile, or below 0
+	/// by those under it when it holds nothing and each of them is held.
+	fn walk(&self, q: usize, i: usize, f: &mut impl FnMut(&Branch, i8)) {
+		let t = &self.tiles.tiles[i];
+		match t.level < 0 && self.swept[q][i].s.fresh() == 0 && t.kids.iter().all(|&k| self.whole(q, k)) {
+			true => t.kids.iter().for_each(|&k| self.walk(q, k, f)),
+			false => f(&self.swept[q][i], t.level),
+		}
+	}
+
+	/// Tile `i`'s search of query `q` is held, or every one under it is.
+	fn whole(&self, q: usize, i: usize) -> bool {
+		let t = &self.tiles.tiles[i];
+		self.swept[q][i].s.fresh() > 0 || (t.level < 0 && t.kids.iter().all(|&k| self.whole(q, k)))
+	}
+}
+
+/// A search over a tile, and over each of its quadrants where it holds less than all there is.
+struct Branch {
+	node: Node,
+	s: Search,
+	kids: Vec<Branch>,
+}
+impl Branch {
+	fn read(work: &Work, q: &str, node: Node, level: i8) -> Result<Self> {
+		let s = search_text(work, &ask(q, node.tile), node, FIELDS, PAGES, Kind::Inventory)?;
+		let kids = match (0..gmaps_optimal_placement_core::MAX_PRECISION).contains(&level) && !s.pages.is_empty() && !s.ended(s.fresh()) {
+			true => quadrants(&node).into_iter().map(|n| Self::read(work, q, n, level + 1)).collect::<Result<_>>()?,
+			false => Vec::new(),
+		};
+		Ok(Self { node, s, kids })
+	}
+
+	fn each(&self, f: &mut impl FnMut(&Self)) {
+		f(self);
+		for k in &self.kids {
+			k.each(f);
+		}
+	}
+
+	/// Whether a pull at `reach` asks this search's quadrants once it holds `k` pages of it.
+	fn refines(&self, level: i8, reach: Reach, k: usize) -> bool {
+		let refines = level < reach.precision && k > 0 && !self.s.ended(k) && (k >= usize::from(reach.depth) || self.s.after(k).is_none());
+		assert!(!refines || self.kids.len() == 4, "a search cut short is read beneath");
+		refines
+	}
+
+	fn asks(&self, level: i8, reach: Reach, out: &mut Vec<Ask>) {
+		let k = self.s.fresh();
+		if self.s.ended(k) {
+			return;
+		}
+		if k < usize::from(reach.depth)
+			&& let Some(a) = self.s.after(k)
+		{
+			return out.push(a.clone());
+		}
+		if self.refines(level, reach, k) {
+			self.kids.iter().for_each(|b| b.asks(level + 1, reach, out));
+		}
+	}
+
+	/// Every page a pull at `reach` may buy of it, each quadrant cut short to the precision.
+	fn most(&self, level: i8, reach: Reach) -> usize {
+		let (k, d) = (self.s.fresh(), usize::from(reach.depth));
+		if self.s.ended(k) {
+			return 0;
+		}
+		let here = match self.s.after(k) {
+			Some(_) => d.saturating_sub(k),
+			None => 0,
+		};
+		let below = match (level < reach.precision, k) {
+			(false, _) => 0,
+			(true, 0) if self.kids.is_empty() => 4 * unheld(level + 1, reach),
+			(true, _) => self.kids.iter().map(|b| b.most(level + 1, reach)).sum(),
+		};
+		here + below
+	}
+
+	/// What a pull at `reach` pays for it if each search is answered as it was: of what is held `since`
+	/// only what is not, or else all of it. None when it was never answered.
+	fn cost(&self, level: i8, reach: Reach, since: bool) -> Option<f64> {
+		let (n, d) = (self.s.pages.len(), usize::from(reach.depth));
+		if n == 0 {
+			return None;
+		}
+		let k = if since { self.s.fresh() } else { 0 };
+		if self.s.ended(k) {
+			return Some(0.);
+		}
+		let paged = n.min(d);
+		// a page behind is known of, and what is behind that is not
+		let more = usize::from(n < d && self.s.behind.is_some());
+		let here = (paged - k.min(paged) + more) as f64;
+		let refines = level < reach.precision && (self.refines(level, reach, k) || (n >= d && !self.s.ended(n)));
+		let below: f64 = match refines {
+			false => 0.,
+			true => {
+				assert_eq!(self.kids.len(), 4, "a search cut short is read beneath");
+				self.kids.iter().map(|b| b.cost(level + 1, reach, since).unwrap_or(1.)).sum()
+			}
+		};
+		Some(here + below)
+	}
+}
+
+/// Every page a pull at `reach` may buy of a tile at `level` nothing is held of.
+fn unheld(level: i8, reach: Reach) -> usize {
+	usize::from(reach.depth)
+		+ match level < reach.precision {
+			true => 4 * unheld(level + 1, reach),
+			false => 0,
+		}
 }
 
 /// Of one node's asks, how many are held and the oldest fetch among them.
@@ -206,25 +432,50 @@ impl Held {
 	}
 }
 
-/// A search out of what is held.
-pub(crate) struct Searched {
-	pub hits: Hits,
-	/// The first page with no answer: what a pull buys next.
-	pub lacks: Option<Ask>,
-	/// When its first page was fetched, if it is held.
-	pub first: Option<SystemTime>,
+/// One search, page by page as held.
+pub(crate) struct Search {
+	pub pages: Vec<Page>,
+	/// The page behind the last held: the first when none is; none past the last Places hands back.
+	pub behind: Option<Ask>,
+}
+impl Search {
+	/// Pages held since [`Work::since`]: the first of them, since each is asked with the one before's token.
+	pub fn fresh(&self) -> usize {
+		self.pages.iter().take_while(|p| p.fresh).count()
+	}
+
+	/// The page after the first `k`.
+	pub fn after(&self, k: usize) -> Option<&Ask> {
+		match self.pages.get(k) {
+			Some(p) => Some(&p.ask),
+			None => self.behind.as_ref().filter(|_| k == self.pages.len()),
+		}
+	}
+
+	/// Its first `k` pages are all there is: none behind the last, which is short of the most Places
+	/// hands back.
+	pub fn ended(&self, k: usize) -> bool {
+		k > 0 && !self.pages[k - 1].more && !(k == PAGES && self.pages[k - 1].hits.len() == PAGE)
+	}
 }
 
-/// One text search, paged, in rank order, out of what the work dir's `Held` holds. The body and the
-/// field mask are the caller's, because they are what decides the SKU.
-///
-/// The first page with no answer, or one fetched before [`Work::since`], ends the search: the hits
-/// before it, and it.
-pub(crate) fn search_text(work: &Work, body: &serde_json::Value, node: Node, mask: &str, pages: usize, kind: Kind) -> Result<Searched> {
-	let mut out = Vec::new();
+pub(crate) struct Page {
+	pub ask: Ask,
+	/// In rank order: each place's id and its answer.
+	pub hits: Vec<(String, serde_json::Value)>,
+	pub at: SystemTime,
+	/// Fetched since [`Work::since`], as was every page before it.
+	pub fresh: bool,
+	/// A page is behind it.
+	pub more: bool,
+}
+
+/// One text search, paged, in rank order, out of what the work dir's `Held` holds, to `pages`. The
+/// body and the field mask are the caller's, because they are what decides the SKU.
+pub(crate) fn search_text(work: &Work, body: &serde_json::Value, node: Node, mask: &str, pages: usize, kind: Kind) -> Result<Search> {
+	let mut out: Vec<Page> = Vec::new();
 	let mut token: Option<String> = None;
-	let mut first = None;
-	for _ in 0..pages {
+	while out.len() < pages {
 		let mut body = body.clone();
 		if let Some(t) = &token {
 			body["pageToken"] = serde_json::Value::String(t.clone());
@@ -236,23 +487,33 @@ pub(crate) fn search_text(work: &Work, body: &serde_json::Value, node: Node, mas
 			node,
 		};
 		let Some((res, at)) = work.answer(&ask)? else {
-			return Ok(Searched { hits: out, lacks: Some(ask), first });
+			return Ok(Search { pages: out, behind: Some(ask) });
 		};
-		first.get_or_insert(at);
-		work.record(kind, at);
+		let fresh = work.fresh(at) && out.iter().all(|p| p.fresh);
+		if fresh {
+			work.record(kind, at);
+		}
 		if let Some(e) = res.get("error") {
 			bail!("Places text search {}: {e}", body["textQuery"]);
 		}
+		let mut hits = Vec::new();
 		for p in res["places"].as_array().into_iter().flatten() {
 			let id = p["id"].as_str().ok_or_else(|| eyre::eyre!("Places returned a result without an id: {p}"))?;
-			out.push((id.to_owned(), p.clone(), at));
+			hits.push((id.to_owned(), p.clone()));
 		}
-		match res["nextPageToken"].as_str() {
-			Some(t) => token = Some(t.to_owned()),
-			None => break,
+		token = res["nextPageToken"].as_str().map(str::to_owned);
+		out.push(Page {
+			ask,
+			hits,
+			at,
+			fresh,
+			more: token.is_some(),
+		});
+		if token.is_none() {
+			break;
 		}
 	}
-	Ok(Searched { hits: out, lacks: None, first })
+	Ok(Search { pages: out, behind: None })
 }
 
 /// The first page of `query` over a node's tile, which is also its cache key.

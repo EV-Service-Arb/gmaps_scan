@@ -201,7 +201,7 @@ async function main() {
   await run();
   const confirming = await evaluate("document.querySelector('#confirm [role=alertdialog]').innerText");
   log("asked:", confirming);
-  assert(/at least \d+ Places searches/.test(confirming) && /(oldest \d+ d|Nothing is held)/.test(confirming), "what a run buys, and what it is in place of");
+  assert(/(≈\d+|\d+) Places searches.*up to \d+/.test(confirming) && /(oldest \d+ d|Nothing is held)/.test(confirming), "what a run buys, up to the most it can, and what it is in place of");
   await decide("alert-dialog-cancel");
   await sleep(1000);
   assert.equal(asked.length, 0, "a run not confirmed buys nothing");
@@ -293,7 +293,7 @@ async function main() {
   assert(/Nothing is held/.test(stepped), "a step of its own shares nothing the city at its own step bought");
   await decide("alert-dialog-cancel");
 
-  const forged = await fetch(new URL("run/" + encodeURIComponent(CATEGORY) + "/" + LOCATION, URL_), { method: "POST", headers: { origin: "http://evil.example", "content-type": "application/json" }, body: JSON.stringify("every") });
+  const forged = await fetch(new URL("run/" + encodeURIComponent(CATEGORY) + "/" + LOCATION, URL_), { method: "POST", headers: { origin: "http://evil.example", "content-type": "application/json" }, body: JSON.stringify({ reach: { depth: 3, precision: 0 }, again: "every" }) });
   assert.equal(forged.status, 403, "another site's page runs nothing");
   const point = { kind: "point", slug: "evil", country: "FR", center: AT, radius_m: 1000, sampling: "lattice" };
   const made = await fetch(new URL("area", URL_), { method: "POST", headers: { origin: "http://evil.example", "content-type": "application/json" }, body: JSON.stringify(point) });

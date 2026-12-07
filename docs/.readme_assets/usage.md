@@ -5,6 +5,10 @@
 #   places_key = "...";
 # The GUI draws on Google Maps.
 #   maps_key = "...";
+# How far a run reaches until the GUI says otherwise: pages of 20 per search (1-3), and the lattice's
+# step × 2^-precision (-2..2), refined only where a search was cut short.
+#   depth = 3;
+#   precision = 0;
 
 # Refit the ranking model over every ordering the work dir holds.
 gmaps_optimal_placement fit
@@ -18,7 +22,7 @@ gmaps_optimal_placement misc france pool --per ind --floor 2000
 ```
 
 From a checkout, the GUI on 127.0.0.1:52850: pick a category and a location side by side, `t` for
-another as a tab, `f` to find an open one; Run buys the pair, or updates it. Right-click the map for a pin and its report.
+another as a tab, `f` to find an open one; Run buys the pair, or updates it, as far as the pages and step beside it say. Right-click the map for a pin and its report.
 
 ```sh
 nix run .#dev                # every location under every category the work dir carries

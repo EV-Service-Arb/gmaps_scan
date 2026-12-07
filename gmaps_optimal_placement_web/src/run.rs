@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use ev_lib::uikit_leptos::{AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle};
+use gmaps_optimal_placement_core::{MAX_DEPTH, MAX_PRECISION, Reach, Searches};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -32,10 +33,10 @@ const STOPS: [(&str, u64); 15] = [
 /// Whoever buys the searches a study lacks.
 #[cfg(feature = "ssr")]
 pub trait Buyer: Send + Sync {
-	fn quote(&self, def: &gmaps_optimal_placement_core::Definition) -> eyre::Result<Quote>;
-	/// What `def` lacks, bought, and `again` of what is held; what came of it is held once this returns.
-	/// `told` hears it as it goes.
-	fn run(&self, def: &gmaps_optimal_placement_core::Definition, again: Again, told: &mut dyn FnMut(Told)) -> eyre::Result<()>;
+	fn quote(&self, def: &gmaps_optimal_placement_core::Definition, reach: Reach) -> eyre::Result<Quote>;
+	/// What `def` lacks at `order`'s reach, bought, and its `again` of what is held; what came of it is
+	/// held once this returns. `told` hears it as it goes.
+	fn run(&self, def: &gmaps_optimal_placement_core::Definition, order: Order, told: &mut dyn FnMut(Told)) -> eyre::Result<()>;
 }
 
 /// What a buyer tells of a pull under way, each search by the node it is asked from (`Ask.node.at`).
@@ -58,11 +59,17 @@ pub enum Again {
 	Nothing,
 }
 
+/// A run: how far it reaches, and which of what is held it asks again.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Order {
+	pub reach: Reach,
+	pub again: Again,
+}
+
 /// What a run buys.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Quote {
-	/// At least: whether another page is behind one is known only once it is answered.
-	pub searches: usize,
+	pub searches: Searches,
 	/// Of the answers held, which the run is in place of. `None` for a study nothing is held of.
 	pub oldest_days: Option<f64>,
 }
@@ -88,7 +95,7 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 		Some(d) => format!("What is held of it, the oldest {d:.0} d, is asked again"),
 		None => "Nothing is held of it".to_owned(),
 	};
-	let what = StoredValue::new(format!("{held}: at least {searches} Places searches. A page behind any of them is bought too."));
+	let what = StoredValue::new(format!("{held}: {}.", searched(searches)));
 	let at = StoredValue::new(at);
 	view! {
 		<div id="confirm">
@@ -119,6 +126,68 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 					</AlertDialogFooter>
 				</AlertDialogContent>
 			</AlertDialog>
+		</div>
+	}
+}
+
+/// Of a quote: what is expected, up to the most it can come to.
+fn searched(s: Searches) -> String {
+	match s.expected {
+		Some(e) => format!("≈{e:.0} Places searches, up to {}", s.at_most),
+		None => format!("{} Places searches, and whatever is behind them, up to {}", s.first, s.at_most),
+	}
+}
+
+/// How far a run reaches: pages per search, and the lattice's step.
+#[component]
+pub fn Reaching(state: State) -> impl IntoView {
+	let reach = move || state.reach.get().expect("set at boot, before any study is open");
+	let set = move |f: &dyn Fn(&mut Reach, i8), v: String| {
+		let v: i8 = v.parse().expect("an option's value is its number");
+		state.reach.update(|r| f(r.as_mut().expect("set at boot, before any study is open"), v));
+	};
+	view! {
+		<div class="row reach">
+			<label title="pages of 20 each search goes down: a page is billed whatever it holds">
+				"pages"
+				<select on:change=move |ev| set(
+					&|r, v| r.depth = u8::try_from(v).expect("1 to 3"),
+					event_target_value(&ev),
+				)>
+					{(1..=MAX_DEPTH)
+						.map(|d| {
+							view! {
+								<option value=d prop:selected=move || reach().depth == d>
+									{d}
+								</option>
+							}
+						})
+						.collect_view()}
+				</select>
+			</label>
+			<label title="the lattice's step, halved or doubled: finer asks again only where a search was cut short">
+				"step"
+				<select on:change=move |ev| set(
+					&|r, v| r.precision = v,
+					event_target_value(&ev),
+				)>
+					{(-MAX_PRECISION..=MAX_PRECISION)
+						.rev()
+						.map(|p| {
+							let label = match p {
+								0 => "×1".to_owned(),
+								p if p > 0 => format!("÷{}", 1 << p),
+								p => format!("×{}", 1 << -p),
+							};
+							view! {
+								<option value=p prop:selected=move || reach().precision == p>
+									{label}
+								</option>
+							}
+						})
+						.collect_view()}
+				</select>
+			</label>
 		</div>
 	}
 }
@@ -164,6 +233,7 @@ pub fn Pull(state: State) -> impl IntoView {
 		let busy = move |button| state.running.get() && pressed.get().unwrap_or(if lacking.is_some() { "pull" } else { "refresh" }) == button;
 		Some(view! {
 			<div id="pull">
+				<Reaching state />
 				{lacking
 					.map(|n| {
 						view! {

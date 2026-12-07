@@ -319,6 +319,7 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 							})
 					}}
 					<Button on_click=Callback::new(load)>"Load"</Button>
+					<crate::run::Reaching state />
 					<Button
 						variant=ButtonVariant::Outline
 						title="buy everything this study is built from, whatever of it is held"

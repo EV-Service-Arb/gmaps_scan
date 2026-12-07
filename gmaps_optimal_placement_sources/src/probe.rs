@@ -60,16 +60,15 @@ pub fn cached(work: &Work, plan: &[(Ranking, Node, serde_json::Value)]) -> Resul
 	plan.iter()
 		.map(|(r, node, body)| {
 			let s = poi::search_text(work, body, *node, MASK, PAGES, Kind::Ordering)?;
-			Ok(match (s.first, s.lacks) {
-				(Some(at), _) => Asked::Held(
+			Ok(match s.pages.first().filter(|p| p.fresh) {
+				Some(p) => Asked::Held(
 					Ranking {
-						ids: s.hits.into_iter().map(|(id, ..)| id).collect(),
+						ids: p.hits.iter().map(|(id, _)| id.clone()).collect(),
 						..r.clone()
 					},
-					at,
+					p.at,
 				),
-				(None, Some(ask)) => Asked::Lacking(ask),
-				(None, None) => unreachable!("a search with no first page held lacks it"),
+				None => Asked::Lacking(s.after(0).expect("a search's first page is held or behind").clone()),
 			})
 		})
 		.collect()

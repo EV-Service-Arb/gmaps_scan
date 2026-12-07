@@ -180,9 +180,14 @@ impl Work {
 		Ok(dst)
 	}
 
-	/// What [`Held`] holds for `ask`, unless fetched before [`since`](Self::since).
+	/// What [`Held`] holds for `ask`.
 	pub(crate) fn answer(&self, ask: &Ask) -> Result<Option<(serde_json::Value, SystemTime)>> {
-		Ok(self.held.held(ask)?.filter(|(_, at)| self.since.is_none_or(|since| *at >= since)))
+		self.held.held(ask)
+	}
+
+	/// An answer fetched `at` is not before [`since`](Self::since).
+	pub(crate) fn fresh(&self, at: SystemTime) -> bool {
+		self.since.is_none_or(|since| at >= since)
 	}
 
 	pub(crate) fn nodes(&self, within: Bbox) -> Result<Vec<Node>> {

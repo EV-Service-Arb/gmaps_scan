@@ -2,24 +2,22 @@
 //! queries cache.
 //!
 //! ```text
-//! run ─┬─ asks ─ the first unanswered page of each search ─▶ POST places:searchText ─▶ the cache
-//!      └─ again, until none is lacking: whether another page is behind one is known once it is answered
+//! run ─┬─ asks at its reach ─ what the study lacks next ─▶ POST places:searchText ─▶ the cache
+//!      └─ again, until none is lacking: whether a page or a quadrant is behind one is known once it is answered
 //! ```
 use std::{
+	collections::HashSet,
 	path::PathBuf,
 	sync::Mutex,
 	time::{Duration, SystemTime},
 };
 
 use eyre::{Result, WrapErr, bail, ensure, eyre};
-use gmaps_optimal_placement_core::{Ask, Definition, SEARCH_TEXT};
+use gmaps_optimal_placement_core::{Ask, Definition, Reach, SEARCH_TEXT};
 use gmaps_optimal_placement_sources::work::Kind;
-use gmaps_optimal_placement_web::{Again, Buyer, Quote, Told, Works};
+use gmaps_optimal_placement_web::{Again, Buyer, Order, Quote, Told, Works};
 
 use crate::cache::Cache;
-
-/// Of the probe's pages and the sweep's: no search is paged further.
-const ROUNDS: usize = 4;
 
 pub struct Places {
 	/// `None`: the settings name none.
@@ -85,18 +83,17 @@ impl Places {
 }
 
 impl Buyer for Places {
-	fn quote(&self, def: &Definition) -> Result<Quote> {
+	fn quote(&self, def: &Definition, reach: Reach) -> Result<Quote> {
 		let study = gmaps_optimal_placement::load(def)?;
 		let held = (self.works)()?;
-		study.asks(&held)?;
-		let searches = study.asks(&(self.works)()?.since(Some(SystemTime::now())))?.len();
+		study.quote(&held, reach)?; // for the ages of what is held, which a quote since now serves none of
 		Ok(Quote {
-			searches,
+			searches: study.quote(&(self.works)()?.since(Some(SystemTime::now())), reach)?,
 			oldest_days: held.age(Kind::Inventory).map(|a| a.oldest.as_secs_f64() / 86_400.),
 		})
 	}
 
-	fn run(&self, def: &Definition, again: Again, told: &mut dyn FnMut(Told)) -> Result<()> {
+	fn run(&self, def: &Definition, Order { reach, again }: Order, told: &mut dyn FnMut(Told)) -> Result<()> {
 		let _turn = self.turn.lock().map_err(|_| eyre!("an earlier run panicked: what it left half-bought is not known"))?;
 		let since = match again {
 			Again::Every => Some(self.began(def)?),
@@ -105,8 +102,10 @@ impl Buyer for Places {
 		};
 		let study = gmaps_optimal_placement::load(def)?;
 		let cache = Cache::open(&self.cache)?;
-		for _ in 0..ROUNDS {
-			let asks = study.asks(&(self.works)()?.since(since))?;
+		let mut bought = HashSet::new();
+		//LOOP: a repeated ask errors, so it ends once placement asks for nothing
+		loop {
+			let asks = study.asks(&(self.works)()?.since(since), reach)?;
 			if asks.is_empty() {
 				if again == Again::Every {
 					let at = self.resume.join(def.id());
@@ -118,6 +117,8 @@ impl Buyer for Places {
 				nodes: asks.iter().map(|a| a.node.at).collect(),
 			});
 			for ask in &asks {
+				// what was bought is answered, so asking it again would never end
+				ensure!(bought.insert(ask.body.clone()), "placement asked again for {} once it was bought", ask.body);
 				let answer = self
 					.search(ask)
 					.wrap_err_with(|| format!("buying {}: what it bought is kept, and a run again buys the rest", def.name()))?;
@@ -125,6 +126,5 @@ impl Buyer for Places {
 				told(Told::Answered { node: ask.node.at });
 			}
 		}
-		bail!("{} still lacks searches after {ROUNDS} rounds, and no search is paged further", def.name())
 	}
 }
