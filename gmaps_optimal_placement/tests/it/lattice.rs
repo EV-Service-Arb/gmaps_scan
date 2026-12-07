@@ -65,7 +65,7 @@ impl Fixture {
 	fn asks(&self, def: &Definition) -> Vec<Ask> {
 		gmaps_optimal_placement::load(def)
 			.unwrap()
-			.asks(&self.work(), gmaps_optimal_placement_core::Reach { depth: 3, precision: 0 })
+			.asks(&self.work(), gmaps_optimal_placement_core::Reach::default())
 			.unwrap()
 	}
 

@@ -340,7 +340,7 @@ impl Branch {
 
 	/// Whether a pull at `reach` asks this search's quadrants once it holds `k` pages of it.
 	fn refines(&self, level: i8, reach: Reach, k: usize) -> bool {
-		let refines = level < reach.precision && k > 0 && !self.s.ended(k) && (k >= usize::from(reach.depth) || self.s.after(k).is_none());
+		let refines = level < reach.precision && k > 0 && !self.s.ended(k) && (k >= pages(reach) || self.s.after(k).is_none());
 		assert!(!refines || self.kids.len() == 4, "a search cut short is read beneath");
 		refines
 	}
@@ -350,7 +350,7 @@ impl Branch {
 		if self.s.ended(k) {
 			return;
 		}
-		if k < usize::from(reach.depth)
+		if k < pages(reach)
 			&& let Some(a) = self.s.after(k)
 		{
 			return out.push(a.clone());
@@ -362,7 +362,7 @@ impl Branch {
 
 	/// Every page a pull at `reach` may buy of it, each quadrant cut short to the precision.
 	fn most(&self, level: i8, reach: Reach) -> usize {
-		let (k, d) = (self.s.fresh(), usize::from(reach.depth));
+		let (k, d) = (self.s.fresh(), pages(reach));
 		if self.s.ended(k) {
 			return 0;
 		}
@@ -381,7 +381,7 @@ impl Branch {
 	/// What a pull at `reach` pays for it if each search is answered as it was: of what is held `since`
 	/// only what is not, or else all of it. None when it was never answered.
 	fn cost(&self, level: i8, reach: Reach, since: bool) -> Option<f64> {
-		let (n, d) = (self.s.pages.len(), usize::from(reach.depth));
+		let (n, d) = (self.s.pages.len(), pages(reach));
 		if n == 0 {
 			return None;
 		}
@@ -405,9 +405,13 @@ impl Branch {
 	}
 }
 
+fn pages(reach: Reach) -> usize {
+	reach.depth.map_or(PAGES, usize::from)
+}
+
 /// Every page a pull at `reach` may buy of a tile at `level` nothing is held of.
 fn unheld(level: i8, reach: Reach) -> usize {
-	usize::from(reach.depth)
+	pages(reach)
 		+ match level < reach.precision {
 			true => 4 * unheld(level + 1, reach),
 			false => 0,

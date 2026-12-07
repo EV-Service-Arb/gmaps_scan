@@ -134,35 +134,36 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 #[component]
 pub fn Reaching(state: State) -> impl IntoView {
 	let reach = move || state.reach.get().expect("set at boot, before any study is open");
-	let set = move |f: &dyn Fn(&mut Reach, i8), v: String| {
-		let v: i8 = v.parse().expect("an option's value is its number");
-		state.reach.update(|r| f(r.as_mut().expect("set at boot, before any study is open"), v));
-	};
+	let set = move |f: &dyn Fn(&mut Reach)| state.reach.update(|r| f(r.as_mut().expect("set at boot, before any study is open")));
 	view! {
 		<div class="row reach">
 			<label title="pages of 20 each search goes down: a page is billed whatever it holds">
 				"pages"
-				<select on:change=move |ev| set(
-					&|r, v| r.depth = u8::try_from(v).expect("1 to 3"),
-					event_target_value(&ev),
-				)>
-					{(1..=MAX_DEPTH)
+				<select on:change=move |ev| {
+					let v = event_target_value(&ev);
+					set(
+						&|r| r.depth = (v != "all").then(|| v.parse().expect("an option's value is its number")),
+					);
+				}>
+					{(1..MAX_DEPTH)
 						.map(|d| {
 							view! {
-								<option value=d prop:selected=move || reach().depth == d>
+								<option value=d prop:selected=move || reach().depth == Some(d)>
 									{d}
 								</option>
 							}
 						})
-						.collect_view()}
+						.collect_view()} <option value="all" prop:selected=move || reach().depth.is_none()>
+						"all"
+					</option>
 				</select>
 			</label>
 			<label title="the lattice's step, halved or doubled: finer asks again only where a search was cut short">
 				"step"
-				<select on:change=move |ev| set(
-					&|r, v| r.precision = v,
-					event_target_value(&ev),
-				)>
+				<select on:change=move |ev| {
+					let v = event_target_value(&ev).parse().expect("an option's value is its number");
+					set(&|r| r.precision = v);
+				}>
 					{(-MAX_PRECISION..=MAX_PRECISION)
 						.rev()
 						.map(|p| {

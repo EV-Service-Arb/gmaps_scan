@@ -17,28 +17,34 @@ pub const MAX_RADIUS_M: f64 = 50_000.;
 pub const MAX_STEP_M: u32 = 10_000;
 pub const STEP_UNIT_M: u32 = 100;
 
-/// Of [`Reach::depth`]: Places hands back no page past the third.
+/// Places hands back no page past the third: a [`Reach::depth`] of none.
 pub const MAX_DEPTH: u8 = 3;
 /// Of [`Reach::precision`], either way.
 pub const MAX_PRECISION: i8 = 2;
 
 /// How far a pull goes: how many pages of 20 each sweep search goes down, and its lattice's step
 /// × 2^-precision. A pull's, never a definition's: the same study is pulled at any reach.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reach {
-	/// Places bills per request, so a page of fewer than 20 costs what one of 20 does.
-	#[schemars(range(min = 1, max = 3))]
-	pub depth: u8,
-	/// Dyadic, so the lattices nest.
+	/// None: every page Places hands back. Places bills per request, so a page of fewer than 20 costs what one of 20 does.
+	#[schemars(range(min = 1, max = 2))]
+	#[serde(default)]
+	pub depth: Option<u8>,
+	/// Dyadic, so the lattices nest; 0 is the lattice's own step.
 	#[schemars(range(min = -2, max = 2))]
+	#[serde(default)]
 	pub precision: i8,
 }
 impl Reach {
 	pub fn check(&self) -> Result<(), Invalid> {
-		match (1..=MAX_DEPTH).contains(&self.depth) && (-MAX_PRECISION..=MAX_PRECISION).contains(&self.precision) {
+		let depth = self.depth.is_none_or(|d| (1..MAX_DEPTH).contains(&d));
+		match depth && (-MAX_PRECISION..=MAX_PRECISION).contains(&self.precision) {
 			true => Ok(()),
-			false => Err(Invalid(format!("{self:?} is not a depth of 1 to {MAX_DEPTH} at a precision of ±{MAX_PRECISION}"))),
+			false => Err(Invalid(format!(
+				"{self:?} is not a depth of 1 to {} or none, every page, at a precision of ±{MAX_PRECISION}",
+				MAX_DEPTH - 1
+			))),
 		}
 	}
 }
