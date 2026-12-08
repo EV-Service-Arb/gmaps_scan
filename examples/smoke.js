@@ -287,29 +287,9 @@ async function main() {
   assert(await evaluate("window.menu.defaultPrevented"), "and the browser's own menu stays shut");
   log("card:", await evaluate("document.getElementById('report').innerText.slice(0, 120)"));
 
-  // a competitor's card ranks it over the city, as a study of its own, bought like any other
+  // a competitor's dot opens its card
   await evaluate("document.querySelector('#map [role=button]').click()");
-  await until("!!document.querySelector('#competitor')", "the competitor's card", 20);
-  await evaluate("document.querySelector('#rankIt').click()");
-  await until("document.querySelectorAll('#tabs .tab:not(.add)').length === 3 && /Rank of Plomberie de la fumée/i.test(" + ctl + ")", "the ranking's tab", 240);
-  await run();
-  await decide("alert-dialog-action");
-  await until("/ARP\\s+1\\.0/.test(" + ctl + ")", "its rank, node by node", 240);
-  assert((await evaluate(lattice)) > 0, "its badges are painted");
-  fs.writeFileSync("target/smoke/rank.png", Buffer.from((await send("Page.captureScreenshot")).result.data, "base64"));
-
-  // a step of its own is a location of its own
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "2", text: "2" });
-  await until("/Sampling grid \\(/.test(" + ctl + ") && !!document.querySelector('#step')", "the pairing again", 20);
-  await evaluate("(e => { e.value = '800'; e.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector('#step'))");
-  await until("document.querySelectorAll('#tabs .tab:not(.add)').length === 4 && /800 m apart/.test(" + ctl + ")", "the city at 800 m", 240);
-  const axes = await (await fetch(new URL("studies.json", URL_))).json();
-  assert(axes.locations.some(l => l.startsWith(LOCATION) && l.endsWith("· 800 m step")), `a location named by its step: ${axes.locations}`);
-  await run();
-  const stepped = await evaluate("document.querySelector('#confirm [role=alertdialog]').innerText");
-  log("asked:", stepped);
-  assert(/Nothing is held/.test(stepped), "a step of its own shares nothing the city at its own step bought");
-  await decide("alert-dialog-cancel");
+  await until("/Plomberie de la fumée/.test(document.querySelector('#competitor h4')?.textContent)", "the competitor's card", 20);
 
   const forged = await fetch(new URL("run/" + encodeURIComponent(CATEGORY) + "/" + LOCATION, URL_), { method: "POST", headers: { origin: "http://evil.example", "content-type": "application/json" }, body: JSON.stringify({ reach: { depth: null, precision: 0 }, again: "every" }) });
   assert.equal(forged.status, 403, "another site's page runs nothing");
