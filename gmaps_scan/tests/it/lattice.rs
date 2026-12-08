@@ -61,7 +61,7 @@ impl Fixture {
 	}
 
 	fn asks(&self, def: &Definition) -> Vec<Ask> {
-		gmaps_scan::load(def).unwrap().asks(&self.work(), gmaps_scan_core::Reach::default()).unwrap()
+		gmaps_scan::load(def).unwrap().asks(&self.work(), gmaps_scan_core::Reach { depth: gmaps_scan_core::MAX_DEPTH, precision: 0 }).unwrap()
 	}
 
 	fn build(&self, def: &Definition) -> Payload {

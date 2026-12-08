@@ -5,8 +5,8 @@
 #   places_key = "...";
 # The GUI draws on Google Maps.
 #   maps_key = "...";
-# How far a run reaches until the GUI says otherwise: pages of 20 per search (1 or 2; unset: every
-# page), and the lattice's step × 2^-precision (-2..2; unset: 0), refined only where a search was cut short.
+# How far a run reaches until the GUI says otherwise: pages of 20 per search (1 to
+# 3), and the lattice's step × 2^-precision (-2..2; unset: 0), refined only where a search was cut short.
 #   depth = 2;
 #   precision = 1;
 

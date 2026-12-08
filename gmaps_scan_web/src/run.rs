@@ -137,25 +137,23 @@ pub fn Reaching(state: State) -> impl IntoView {
 	let set = move |f: &dyn Fn(&mut Reach)| state.reach.update(|r| f(r.as_mut().expect("set at boot, before any study is open")));
 	view! {
 		<div class="row reach">
-			<label title="pages of 20 each search goes down: a page is billed whatever it holds">
+			<label title="pages of 20 each search goes down, 60 at most: a page is billed whatever it holds; past 60, a finer step finds more">
 				"pages"
 				<select on:change=move |ev| {
 					let v = event_target_value(&ev);
 					set(
-						&|r| r.depth = (v != "all").then(|| v.parse().expect("an option's value is its number")),
+						&|r| r.depth = v.parse().expect("an option's value is its number"),
 					);
 				}>
-					{(1..MAX_DEPTH)
+					{(1..=MAX_DEPTH)
 						.map(|d| {
 							view! {
-								<option value=d prop:selected=move || reach().depth == Some(d)>
+								<option value=d prop:selected=move || reach().depth == d>
 									{d}
 								</option>
 							}
 						})
-						.collect_view()} <option value="all" prop:selected=move || reach().depth.is_none()>
-						"all"
-					</option>
+						.collect_view()}
 				</select>
 			</label>
 			<label title="the lattice's step, halved or doubled: finer asks again only where a search was cut short">

@@ -3,11 +3,11 @@
 use std::time::{Duration, SystemTime};
 
 use gmaps_scan::{Work, testing};
-use gmaps_scan_core::{Area, Ask, Country, Definition, Model, Payload, Reach, Sampling, Searches, grid::Bbox};
+use gmaps_scan_core::{Area, Ask, Country, Definition, MAX_DEPTH, Model, Payload, Reach, Sampling, Searches, grid::Bbox};
 
 use crate::{Answers, Dir, plumber};
 
-const WHOLE: Reach = Reach { depth: None, precision: 0 };
+const WHOLE: Reach = Reach { depth: MAX_DEPTH, precision: 0 };
 
 struct Pull {
 	dir: Dir,
@@ -198,11 +198,11 @@ fn an_answer_fetched_before_since_is_lacking() {
 	assert!(p.asks(Some(then), WHOLE).is_empty(), "and nothing fetched since");
 }
 
-/// Depth 1 buys a search's first page and nothing behind it; none pages it to its end.
+/// Depth 1 buys a search's first page and nothing behind it; three pages it to its end.
 #[test]
 fn depth_is_how_many_pages_a_search_goes_down() {
 	let p = Pull::new("pull_depth");
-	let (shallow, now) = (Reach { depth: Some(1), precision: 0 }, SystemTime::now());
+	let (shallow, now) = (Reach { depth: 1, precision: 0 }, SystemTime::now());
 	let first = p.asks(None, shallow);
 	assert_eq!(first, p.asks(None, WHOLE), "a first page is one at any depth");
 	for (i, a) in first.iter().enumerate() {
@@ -225,7 +225,7 @@ fn depth_is_how_many_pages_a_search_goes_down() {
 #[test]
 fn precision_refines_only_what_was_cut_short() {
 	let p = Pull::new("pull_precision");
-	let (fine, now) = (Reach { depth: Some(1), precision: 1 }, SystemTime::now());
+	let (fine, now) = (Reach { depth: 1, precision: 1 }, SystemTime::now());
 	let first = p.asks(None, fine);
 	assert_eq!(first, p.asks(None, WHOLE), "the roots are the level-0 lattice");
 	for (i, a) in first.iter().enumerate() {
@@ -245,7 +245,7 @@ fn precision_refines_only_what_was_cut_short() {
 		p.held.answer(q, page(&format!("deep{i}"), 1, false), now);
 	}
 	assert!(p.asks(None, fine).is_empty(), "every quadrant's search ended");
-	assert!(p.asks(None, Reach { depth: Some(1), precision: 2 }).is_empty(), "an ended tile answers its own quadrants");
+	assert!(p.asks(None, Reach { depth: 1, precision: 2 }).is_empty(), "an ended tile answers its own quadrants");
 	let built = p.build();
 	assert!(built.notice.is_none(), "{:?}", built.notice);
 	let pois = built.trade.expect("competitors were found").pois;
@@ -257,7 +257,7 @@ fn precision_refines_only_what_was_cut_short() {
 #[test]
 fn a_coarser_pull_answers_the_lattice_under_it() {
 	let p = Pull::new("pull_coarse");
-	let (coarse, now) = (Reach { depth: Some(1), precision: -1 }, SystemTime::now());
+	let (coarse, now) = (Reach { depth: 1, precision: -1 }, SystemTime::now());
 	let (roots, level0) = (p.asks(None, coarse), p.asks(None, WHOLE));
 	assert!(roots.len() < level0.len(), "{} coarse tiles over {} of the lattice", roots.len(), level0.len());
 	for a in &level0 {
@@ -290,7 +290,7 @@ fn a_quote_is_what_is_certain_up_to_the_most_it_can_cost() {
 		"nothing held"
 	);
 	assert_eq!(
-		p.quote(None, Reach { depth: Some(2), precision: 1 }).at_most,
+		p.quote(None, Reach { depth: 2, precision: 1 }).at_most,
 		n * (2 + 4 * 2),
 		"a tile and its quadrants, two pages each"
 	);

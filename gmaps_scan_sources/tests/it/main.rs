@@ -5,11 +5,11 @@ mod tiers;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::SystemTime};
 
-use gmaps_scan_core::{Ask, Node, Reach, grid::Bbox};
+use gmaps_scan_core::{Ask, MAX_DEPTH, Node, Reach, grid::Bbox};
 use gmaps_scan_sources::{Answered, Held};
 
 /// The sweep as it was before a pull could choose: every page, the lattice's own step.
-const WHOLE: Reach = Reach { depth: None, precision: 0 };
+const WHOLE: Reach = Reach { depth: MAX_DEPTH, precision: 0 };
 
 /// Answers a test hands in as the host would have bought them, fetched now.
 #[derive(Clone, Default)]

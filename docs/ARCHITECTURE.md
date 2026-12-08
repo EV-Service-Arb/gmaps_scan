@@ -150,7 +150,7 @@ its step, so a new grid vintage asks what the old one bought. An answer asked wi
 it was kept with is an error.
 
 A pull is its host's, at a `Reach` it chooses and no definition carries: a depth, the pages of 20 each
-sweep search goes down (none: every page Places hands back), and a precision p, its lattice's step × 2^-p
+sweep search goes down (1 to 3: Places hands back no page past the third), and a precision p, its lattice's step × 2^-p
 (none: 0). The tiles of level p nest in level
 0's, which is the lattice above, bit for bit:
 
@@ -173,7 +173,7 @@ the precision at the depth; and between them what is expected, what is held as i
 each root nothing is held of at the mean of those that are. Placement never counts a purchase.
 
 A study run in the CLI's GUI is the CLI's pull of its whole `Definition` of Google Places, at settings'
-`places_key`, and at the reach the GUI picks, settings' `depth` and `precision` until it does (none: every page, the lattice's own step). It buys what the cache lacks, and asks again of what it holds: everything, what is older
+`places_key`, and at the reach the GUI picks, settings' `depth` and `precision` until it does (precision none: the lattice's own step). It buys what the cache lacks, and asks again of what it holds: everything, what is older
 than the GUI says, or nothing. It tells each round and each search of it answered as it goes, by the node
 (`Ask.node`) it is asked from, so the GUI shows a pull node by node while it runs.
 

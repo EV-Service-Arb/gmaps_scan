@@ -410,7 +410,7 @@ impl Branch {
 }
 
 fn pages(reach: Reach) -> usize {
-	reach.depth.map_or(PAGES, usize::from)
+	usize::from(reach.depth)
 }
 
 /// Every page a pull at `reach` may buy of a tile at `level` nothing is held of.
