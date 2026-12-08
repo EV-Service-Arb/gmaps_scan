@@ -5,8 +5,8 @@ the GUI is bought of Google Places (settings' `places_key`) into it; nothing els
 
 ```sh
 gmaps_optimal_placement view     [-c <category>] --port <p> --site <dir> [-o] # the GUI; --spend-real-quota-i-am-human: a run asks nothing first, the panel pulls and refreshes
-gmaps_optimal_placement fit      [-c <category>]                         # refit rank::COEF
-gmaps_optimal_placement strength [-c <category>]                         # cross-validate the entrants
+gmaps_optimal_placement fit                                              # refit rank::COEF
+gmaps_optimal_placement strength                                         # cross-validate the entrants
 gmaps_optimal_placement misc <country> <tally>                           # which towns are worth a study
 gmaps_optimal_placement schema base
 ```

@@ -15,8 +15,9 @@ Work { dir, since, Held }
 - [`Held`] is the one seam for billed answers: the host's own. Nothing here fetches one.
   `Work::since` makes an answer fetched before it lacking, which is how a pull asks again.
 - `asks` and `build` keep the definition under the work dir's `studies/<id>.json`, whichever host
-  built it: what the CLI's `fit` harvests.
-- [`Study::observations`] is the ordering evidence a fit reads, as plain data.
+  built it: the CLI's `fit` reads its areas there.
+- [`harvest`] is the ordering evidence a fit reads, as plain data: every answer [`Held::every`]
+  holds, read off its request, per area.
 - [`place_at`] and [`communes`]: a city as the grid names it, for a host making a city area.
 - Feature `testing`: a fixture work dir of real Filosofi rows, so a host's tests build a study offline.
 

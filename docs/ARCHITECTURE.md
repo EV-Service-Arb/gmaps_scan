@@ -100,8 +100,8 @@ arithmetic: `Model::try_new` rescores the competitors, which checks the payload 
 does not exist yet.
 
 Where a fitted model *comes from* never reaches wasm at all. `gmaps_optimal_placement_rank` holds
-the optimiser, the entrants and the cross-validation, and is linked by the CLI alone: an entrant may
-carry whatever it needs without that landing in the browser or in a host.
+the optimiser, the entrants and the cross-validation, and is linked only by a host that fits: an
+entrant may carry whatever it needs without that landing in the browser.
 
 Both sides are Rust. `gmaps_optimal_placement_core` is wasm-safe and holds the model, so the same code that
 `cargo t` pins against a fixture is the code the browser runs.
@@ -178,8 +178,11 @@ than the GUI says, or nothing. It tells each round and each search of it answere
 the host keeps when the first since the study's last whole one began, and forgets it once one ends whole,
 so what a stopped pull paid for is served to its retry.
 
-Every `asks` and `build` keeps the definition under `studies/<id>.json`:
-that is what `fit` harvests. Its name is its bytes' SHA-256, which tells a definition of another
+A fit harvests every version `Held::every` holds, each read off its own request: the rectangle or
+circle its body asks over, its `textQuery` the term, its pages chained by `nextPageToken`; each is read
+in the context of the smallest area frame holding where it was asked from, and none outside every one.
+The CLI's areas are those of the definitions every `asks` and `build` keeps under
+`studies/<id>.json`. Its name is its bytes' SHA-256, which tells a definition of another
 format, whole and named as passed over, from a corrupt one, an error.
 
 ## Invariants
@@ -204,8 +207,8 @@ format, whole and named as passed over, from a corrupt one, an error.
 - **Pressure is computed here, in the background, never in a page.** One private function of the
   library computes it, in `build`, on its host's blocking thread; nothing wasm links can. What
   computes it may be a model no page can afford to run.
-- **A fitted quantity is refitted, never hand-edited.** `rank::COEF` is the output of
-  `gmaps_optimal_placement fit` over the orderings in the work dir, and `rank::LAMBDA_M` what it
+- **A fitted quantity is refitted, never hand-edited.** `rank::COEF` is the output of a host's
+  fit over every ordering its `Held` holds, and `rank::LAMBDA_M` what it
   implies. Nudging a coefficient because the map looks wrong turns a measurement back into the
   guess it replaced.
 - **A model earns the map out of sample.** `gmaps_optimal_placement strength` cross-validates every

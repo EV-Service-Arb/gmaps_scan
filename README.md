@@ -49,12 +49,12 @@ cargo install --path gmaps_optimal_placement
 #   places_key = "...";
 # The GUI draws on Google Maps.
 #   maps_key = "...";
-# How far a run reaches until the GUI says otherwise: pages of 20 per search (1-3), and the lattice's
-# step × 2^-precision (-2..2), refined only where a search was cut short.
-#   depth = 3;
-#   precision = 0;
+# How far a run reaches until the GUI says otherwise: pages of 20 per search (1 or 2; unset: every
+# page), and the lattice's step × 2^-precision (-2..2; unset: 0), refined only where a search was cut short.
+#   depth = 2;
+#   precision = 1;
 
-# Refit the ranking model over every ordering the work dir holds.
+# Refit the ranking model over every ordering the queries cache holds, in the areas studied.
 gmaps_optimal_placement fit
 
 # Show the schema of a country's base.
