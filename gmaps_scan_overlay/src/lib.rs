@@ -63,8 +63,6 @@ pub struct Legend {
 #[derive(Clone, Deserialize, PartialEq, Serialize, Tsify)]
 pub struct Grid {
 	pub step_m: f64,
-	/// The area names its step; else it is read off the people under it.
-	pub own: bool,
 	pub nodes: usize,
 	/// Nodes whose asks are all held and none older than `older`, some, and none; null without a
 	/// category.
@@ -572,7 +570,6 @@ impl Inner {
 		self.scene.grid(&serde_json::to_string(&nodes).expect("a Vec<Value> serialises"));
 		let grid = self.grid.then(|| Grid {
 			step_m: s.step_m,
-			own: s.own,
 			nodes: s.nodes.len(),
 			reuse: reuse.as_ref().map(|r| [0, 1, 2].map(|k| r.iter().filter(|x| **x == k).count())),
 			colors: REUSE.map(str::to_owned),

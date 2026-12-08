@@ -7,7 +7,7 @@
  * gmaps_scan_core`'s.
  *
  * The pairing is one the work dir holds a definition of, picked by the start of its labels:
- * SMOKE_CATEGORY, SMOKE_LOCATION. A run of it is bought of a Places played here, on SMOKE_PLACES_PORT,
+ * SMOKE_CATEGORY, SMOKE_LOCATION, at the radius field's SMOKE_RADIUS. A run of it is bought of a Places played here, on SMOKE_PLACES_PORT,
  * into a queries cache that starts empty. */
 const { spawn } = require("node:child_process");
 const assert = require("node:assert");
@@ -18,7 +18,8 @@ const URL_ = process.argv[2];
 assert(URL_, "usage: node smoke.js <url> [certain]");
 const CERTAIN = process.argv[3] === "certain";
 const CATEGORY = process.env.SMOKE_CATEGORY || "Plombier·FR";
-const LOCATION = process.env.SMOKE_LOCATION || "clermont-ferrand · Core";
+const LOCATION = process.env.SMOKE_LOCATION || "clermont-ferrand";
+const RADIUS = process.env.SMOKE_RADIUS || "core";
 /// Where the Places played here puts the one business it ever answers with.
 const AT = { lat: 45.7833, lng: 3.096 };
 const PORT = 9333;
@@ -87,6 +88,7 @@ async function main() {
   const pick = (n, start) => evaluate(`(() => { const i = ${items(n)}.find(i => i.textContent.startsWith(${JSON.stringify(start)}));
     if (!i) throw new Error('no row starts with ' + ${JSON.stringify(start)}); i.click(); return i.textContent; })()`);
 
+  const radius = () => evaluate("(e => { e.value = " + JSON.stringify(RADIUS) + "; if (e.value !== " + JSON.stringify(RADIUS) + ") throw new Error('no radius ' + " + JSON.stringify(RADIUS) + "); e.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector('#radius'))");
   const say = (el, v) => evaluate("(e => { e.value = " + JSON.stringify(v) + "; e.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('" + el + "'))");
   // ours are the four the overlay puts in the map's pane, the lattice's last
   const lattice = `(() => { const cv = [...document.querySelectorAll('#map canvas')].filter(c => c.style.pointerEvents === 'none').at(-1);
@@ -112,9 +114,11 @@ async function main() {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "t", text: "t" });
     await until("!!document.querySelector('#picker')", "the picker again", 20);
     log("picked:", await pick(0, CATEGORY), "×", await pick(1, LOCATION));
+    await radius();
     await evaluate("document.querySelector('#picker [data-slot=button]').click()");
   } else {
     log("picked:", await pick(0, CATEGORY), "×", await pick(1, LOCATION));
+    await radius();
     await evaluate("document.querySelector('#picker [data-slot=button]').click()");
   }
   await until("document.querySelectorAll('#tabs .tab:not(.add)').length === " + (CERTAIN ? 1 : 2) + " && !/building/.test(document.querySelector('#banner')?.innerText ?? '') && document.querySelectorAll('#ctl select option').length > 0 && document.querySelectorAll('#ticks span').length > 0", "the panel and its legend");

@@ -29,7 +29,7 @@
 use std::path::PathBuf;
 
 use ev_lib::uikit_leptos::{Button, ButtonVariant, Command, CommandEmpty, CommandInput, CommandItem, CommandList};
-use gmaps_scan_core::rank::fold;
+use gmaps_scan_core::{Area, Cover, Definition, rank::fold};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,9 @@ pub const NO_TRADE: &str = "(no category · grid only)";
 /// The last row of the location field: an area not studied yet.
 const NEW_AREA: &str = "+ new area";
 
+/// The radii the radius field offers every site, in km, besides those it is held at.
+const KM: [f64; 9] = [1., 2., 3., 5., 8., 13., 20., 30., 50.];
+
 /// The picker's frame. Tailwind over the kit's tokens, like the `Command`s inside it; `map.css` does
 /// not reach in.
 const PICKER: &str = "absolute top-12 left-1/2 z-9 flex -translate-x-1/2 items-start gap-2 rounded-lg border border-border bg-background p-2 text-ink shadow-lg";
@@ -49,8 +52,10 @@ const PICKER: &str = "absolute top-12 left-1/2 z-9 flex -translate-x-1/2 items-s
 /// Which set the picker is filtering, and so how many fields it puts up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pool {
-	/// The product served, as one field per axis. Loading the pair opens the tab.
+	/// The product served, as one field per axis and a radius. Loading the pair opens the tab.
 	Study,
+	/// The rankings served; loading one opens it.
+	Ranking,
 	/// The open tabs; loading one switches to it.
 	#[cfg(feature = "hydrate")]
 	Open,
@@ -155,13 +160,21 @@ pub fn TabBar(state: State) -> impl IntoView {
 						}
 					})
 					.collect_view()
-			}}
-			<span
-				class="tab add"
-				title="open a study"
-				on:click=move |_| state.picker.set(Some(Pool::Study))
-			>
-				"+"
+			}} <span class="adds">
+				<span
+					class="tab add"
+					title="open a study"
+					on:click=move |_| state.picker.set(Some(Pool::Study))
+				>
+					"+"
+				</span>
+				<span
+					class="tab add rank"
+					title="open a ranking"
+					on:click=move |_| state.picker.set(Some(Pool::Ranking))
+				>
+					"ranking"
+				</span>
 			</span>
 			<span
 				id="gear"
@@ -199,21 +212,26 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 		Pool::Study => {
 			// the outer `None` is no pick; the inner one is NO_TRADE, the row the server has no file for
 			let (t, l) = crate::map::at(state).unzip();
-			let (trade, location) = (RwSignal::new(t), RwSignal::new(l));
+			let shown = l.and_then(|l| state.locations.with_untracked(|v| v.iter().find(|(at, _)| *at == l).map(|(_, a)| a.clone())));
+			let trade = RwSignal::new(t);
+			let (site, radius) = (RwSignal::new(shown.clone()), RwSignal::new(shown.as_ref().map(cover)));
 			let tried = RwSignal::new(false);
-			let load = move |_| match (trade.get_untracked(), location.get_untracked()) {
-				(Some(trade), Some(location)) => {
+			let spend = move |run: bool| match (trade.get_untracked(), site.get_untracked(), radius.get_untracked()) {
+				(Some(trade), Some(site), Some(radius)) => {
 					state.picker.set(None);
-					crate::map::open(state, trade, location);
+					let area = framed(&site, radius).expect("a site is picked at a radius it takes");
+					crate::map::pick(state, trade, area, run);
 				}
 				_ => tried.set(true),
 			};
-			let run = move |_| match (trade.get_untracked(), location.get_untracked()) {
-				(Some(trade), Some(location)) => {
-					state.picker.set(None);
-					crate::map::quote(state, (trade, location));
+			let sites = move || {
+				let mut out: Vec<Area> = Vec::new();
+				for (_, a) in state.locations.get() {
+					if !out.iter().any(|o| same_site(o, &a)) {
+						out.push(a);
+					}
 				}
-				_ => tried.set(true),
+				out
 			};
 			view! {
 				<div id="picker" class=PICKER node_ref=root>
@@ -252,22 +270,43 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 					<Command class="w-64 border border-border">
 						<CommandInput
 							placeholder="and where"
-							invalid=Signal::derive(move || tried.get() && location.with(Option::is_none))
+							invalid=Signal::derive(move || tried.get() && site.with(Option::is_none))
 						/>
 						<CommandList>
 							<CommandEmpty>"no such location"</CommandEmpty>
 							{move || {
-								state
-									.locations
-									.get()
-									.into_iter()
-									.map(|l| {
-										let at = l.clone();
+								let all = sites();
+								all
+									.iter()
+									.map(|a| {
+										let slug = a.slug();
+										let name = match all.iter().filter(|o| o.slug() == slug).count() {
+											1 => slug.to_owned(),
+											_ => {
+												format!(
+													"{slug} @{}",
+													&Definition {
+														area: a.clone(),
+														category: None,
+														target: None,
+													}
+														.id()[..8],
+												)
+											}
+										};
+										let (at, a) = (a.clone(), a.clone());
 										view! {
 											<Pick
-												name=l.clone()
-												picked=Signal::derive(move || location.with(|p| p.as_ref() == Some(&at)))
-												on_select=Callback::new(move |_| location.set(Some(l.clone())))
+												name
+												picked=Signal::derive(move || {
+													site.with(|p| p.as_ref().is_some_and(|p| same_site(p, &at)))
+												})
+												on_select=Callback::new(move |_| {
+													if radius.get_untracked().and_then(|r| framed(&a, r)).is_none() {
+														radius.set(Some(cover(&a)));
+													}
+													site.set(Some(a.clone()));
+												})
 											/>
 										}
 									})
@@ -284,47 +323,61 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 							</CommandItem>
 						</CommandList>
 					</Command>
-					{move || {
-						(!state.rankings.with(Vec::is_empty))
-							.then(|| {
-								view! {
-									<Command class="w-72 border border-border">
-										<CommandInput placeholder="or a ranking" />
-										<CommandList>
-											<CommandEmpty>"no such ranking"</CommandEmpty>
-											{state
-												.rankings
-												.get()
-												.into_iter()
-												.map(|(c, l)| {
-													let name = format!("{l} · {c}");
-													view! {
-														<CommandItem
-															value=name.clone()
-															on_select=Callback::new(move |_| {
-																state.picker.set(None);
-																crate::map::open(state, Some(c.clone()), l.clone());
-															})
-														>
-															<span class="truncate" title=name.clone()>
-																{name.clone()}
-															</span>
-														</CommandItem>
-													}
-												})
-												.collect_view()}
-										</CommandList>
-									</Command>
+					<div class="row reach">
+						<label title="the circle the study frames: a city's Core or Hull, or a radius about its centre">
+							"radius"
+							<select
+								id="radius"
+								prop:disabled=move || site.with(Option::is_none)
+								on:change=move |ev| {
+									let v = event_target_value(&ev);
+									radius
+										.set(
+											Some(
+												match v.as_str() {
+													"core" => Cover::Core,
+													"hull" => Cover::Hull,
+													m => Cover::Radius(m.parse().expect("an option's value is its metres")),
+												},
+											),
+										);
 								}
-							})
-					}}
-					<Button on_click=Callback::new(load)>"Load"</Button>
+							>
+								{move || {
+									let Some(at) = site.get() else { return Vec::new() };
+									let mut km: Vec<f64> = KM.iter().map(|k| k * 1000.).collect();
+									for (_, a) in state.locations.get() {
+										if let (true, Cover::Radius(m)) = (same_site(&a, &at), cover(&a)) {
+											km.push(m);
+										}
+									}
+									km.sort_by(f64::total_cmp);
+									km.dedup();
+									let city = matches!(at, Area::City { .. });
+									[(city, Cover::Core, "core".to_owned()), (city, Cover::Hull, "hull".to_owned())]
+										.into_iter()
+										.filter(|(city, ..)| *city)
+										.map(|(_, c, v)| (c, v))
+										.chain(km.into_iter().map(|m| (Cover::Radius(m), m.to_string())))
+										.map(|(c, v)| {
+											view! {
+												<option value=v prop:selected=move || radius.get() == Some(c)>
+													{c.to_string()}
+												</option>
+											}
+										})
+										.collect::<Vec<_>>()
+								}}
+							</select>
+						</label>
+					</div>
+					<Button on_click=Callback::new(move |_| spend(false))>"Load"</Button>
 					<crate::run::Reaching state />
 					<Button
 						variant=ButtonVariant::Outline
 						title="buy everything this study is built from, whatever of it is held"
 						disabled=Signal::derive(move || trade.with(|t| matches!(t, Some(None))))
-						on_click=Callback::new(run)
+						on_click=Callback::new(move |_| spend(true))
 					>
 						"Run"
 					</Button>
@@ -332,6 +385,40 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 			}
 			.into_any()
 		}
+		Pool::Ranking => view! {
+			<div id="picker" class=PICKER node_ref=root>
+				<Command class="w-80 border border-border">
+					<CommandInput placeholder="find a ranking" />
+					<CommandList>
+						<CommandEmpty>"no ranking — a competitor's card ranks one"</CommandEmpty>
+						{move || {
+							state
+								.rankings
+								.get()
+								.into_iter()
+								.map(|(c, l)| {
+									let name = format!("{l} · {c}");
+									view! {
+										<CommandItem
+											value=name.clone()
+											on_select=Callback::new(move |_| {
+												state.picker.set(None);
+												crate::map::open(state, Some(c.clone()), l.clone());
+											})
+										>
+											<span class="truncate" title=name.clone()>
+												{name.clone()}
+											</span>
+										</CommandItem>
+									}
+								})
+								.collect_view()
+						}}
+					</CommandList>
+				</Command>
+			</div>
+		}
+		.into_any(),
 		#[cfg(feature = "hydrate")]
 		Pool::Open => view! {
 			<div id="picker" class=PICKER node_ref=root>
@@ -410,7 +497,7 @@ pub fn Settings(state: State) -> impl IntoView {
 /// point on the map, by a name and a radius.
 #[component]
 pub fn NewArea(state: State) -> impl IntoView {
-	use gmaps_scan_core::{Area, Cover, LatLng, Sampling};
+	use gmaps_scan_core::{LatLng, Sampling};
 	let mode = RwSignal::new(Mode::Core);
 	let country = RwSignal::new(state.countries.with_untracked(|c| c.first().cloned()));
 	let query = RwSignal::new(String::new());
@@ -446,7 +533,6 @@ pub fn NewArea(state: State) -> impl IntoView {
 					country,
 					place,
 					cover: if mode.get() == Mode::Core { Cover::Core } else { Cover::Hull },
-					step_m: None,
 				}
 			}
 			Mode::Point => {
@@ -457,7 +543,6 @@ pub fn NewArea(state: State) -> impl IntoView {
 					center: LatLng { lat: at[0], lng: at[1] },
 					radius_m: radius_km.get() * 1000.,
 					sampling: if rings.get() { Sampling::Rings } else { Sampling::Lattice },
-					step_m: None,
 				}
 			}
 		})
@@ -599,7 +684,12 @@ pub fn NewArea(state: State) -> impl IntoView {
 			<button
 				id="makeArea"
 				prop:disabled=move || made().is_none()
-				on:click=move |_| crate::map::make_area(state, made().expect("disabled without one"))
+				on:click=move |_| crate::map::pick(
+					state,
+					None,
+					made().expect("disabled without one"),
+					false,
+				)
 			>
 				"Make it"
 			</button>
@@ -612,6 +702,45 @@ enum Mode {
 	Core,
 	Hull,
 	Point,
+}
+
+/// Where an area stands, whatever circle it frames: one row of the location field.
+fn same_site(a: &Area, b: &Area) -> bool {
+	match (a, b) {
+		(Area::City { slug, country, place, .. }, Area::City { slug: s, country: c, place: p, .. }) => (slug, country, place) == (s, c, p),
+		(
+			Area::Point {
+				slug, country, center, sampling, ..
+			},
+			Area::Point {
+				slug: s,
+				country: c,
+				center: x,
+				sampling: m,
+				..
+			},
+		) => (slug, country, center, sampling) == (s, c, x, m),
+		_ => false,
+	}
+}
+
+/// The circle `a` frames, as a city's cover.
+fn cover(a: &Area) -> Cover {
+	match a {
+		Area::City { cover, .. } => *cover,
+		Area::Point { radius_m, .. } => Cover::Radius(*radius_m),
+	}
+}
+
+/// `a` framing `cover`; none for a point, which has no Core or Hull.
+fn framed(a: &Area, cover: Cover) -> Option<Area> {
+	let mut a = a.clone();
+	match (&mut a, cover) {
+		(Area::City { cover: c, .. }, cover) => *c = cover,
+		(Area::Point { radius_m, .. }, Cover::Radius(m)) => *radius_m = m,
+		(Area::Point { .. }, Cover::Core | Cover::Hull) => return None,
+	}
+	Some(a)
 }
 
 /// `[a-z0-9-]`, out of a name; none out of one with no letter or digit.

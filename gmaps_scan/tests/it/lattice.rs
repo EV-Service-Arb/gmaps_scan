@@ -13,7 +13,6 @@ fn city(place: &str, cover: Cover) -> Area {
 		country: Country::FR,
 		place: place.into(),
 		cover,
-		step_m: None,
 	}
 }
 
@@ -28,7 +27,6 @@ fn sampled(center: LatLng, sampling: Sampling) -> Area {
 		center,
 		radius_m: testing::RADIUS_M,
 		sampling,
-		step_m: None,
 	}
 }
 
@@ -131,28 +129,30 @@ fn a_denser_city_gets_a_smaller_step() {
 	assert!(dense < sparse, "Chamalières steps {dense} m, Royat {sparse} m");
 }
 
-/// A city at a step of its own stands on that step, and shares its lattice with no study of the
-/// city at the step read off its people.
+/// A city at a radius frames that circle about its Core's centre, on the city's lattice.
 #[test]
-fn a_city_at_a_step_of_its_own_stands_on_it_and_shares_nothing() {
-	let f = Fixture::new("stepped");
-	let read = city(testing::CHAMALIERES, Cover::Core);
-	let Area::City { slug, country, place, cover, .. } = read.clone() else {
-		unreachable!("city() is a city")
-	};
-	let own = Area::City {
-		slug,
-		country,
-		place,
-		cover,
-		step_m: Some(600),
-	};
-	let (pr, po) = (f.build(&def(read.clone(), false)), f.build(&def(own.clone(), false)));
-	assert_eq!(po.sampling.step_m, 600.);
-	assert_ne!(pr.sampling.step_m, 600., "the fixture's read step is another, or this shows nothing");
-	assert!(po.sampling.nodes.len() > pr.sampling.nodes.len(), "a finer step stands on more nodes");
-	assert!(read.shared());
-	assert!(!own.shared());
+fn a_city_at_a_radius_frames_it_about_its_centre_on_the_citys_lattice() {
+	let f = Fixture::new("radius");
+	let (core, wide) = (
+		f.build(&def(city(testing::CHAMALIERES, Cover::Core), false)),
+		f.build(&def(city(testing::CHAMALIERES, Cover::Radius(3000.)), false)),
+	);
+	assert_eq!(wide.center, core.center);
+	assert_eq!(wide.radius_m, 3000.);
+	assert_ne!(core.radius_m, 3000., "the fixture's Core is another, or this shows nothing");
+	assert_eq!(wide.sampling.step_m, core.sampling.step_m);
+	let at = |p: &Payload| p.sampling.nodes.iter().map(|n| n.at).collect::<Vec<_>>();
+	assert!(
+		at(&core).iter().all(|n| at(&wide).contains(n)) || at(&wide).iter().all(|n| at(&core).contains(n)),
+		"one lattice under both"
+	);
+}
+
+/// A step is a pull's: an area that names one is of another format.
+#[test]
+fn an_area_names_no_step() {
+	let named = r#"{"kind":"city","slug":"c","country":"FR","place":"63113","cover":"core","step_m":800}"#;
+	assert!(serde_json::from_str::<Area>(named).is_err());
 }
 
 /// A point's lattice is its own: a node stands on the point, wherever it is put.
@@ -272,7 +272,6 @@ fn a_target_study_reads_rank_per_node_from_held_probe_orderings() {
 		center: testing::CENTER,
 		radius_m: 1500.,
 		sampling: Sampling::Lattice,
-		step_m: None,
 	};
 	let e = gmaps_scan::harvest(&[around], &f.work()).unwrap();
 	let from: Vec<Region> = e.iter().flat_map(|e| &e.rankings).map(|r| r.from).collect();

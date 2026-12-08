@@ -23,7 +23,7 @@ use axum::{
 use eyre::{Result, WrapErr};
 use futures_util::{Stream, stream};
 use gmaps_scan::Work;
-use gmaps_scan_core::{Area, Category, Country, Definition, Notice, Payload, Reach, Target};
+use gmaps_scan_core::{Area, Category, Country, Cover, Definition, Reach, Target};
 use leptos::prelude::*;
 use strum::VariantArray;
 use tokio::{
@@ -99,7 +99,7 @@ pub fn serve(
 			json(
 				serde_json::json!({
 					"categories": p.categories.iter().map(|(k, _)| k).collect::<Vec<_>>(),
-					"locations": p.locations.iter().map(|(l, _)| l).collect::<Vec<_>>(),
+					"locations": p.locations.iter().map(|(l, a)| serde_json::json!({"label": l, "area": a})).collect::<Vec<_>>(),
 					"rankings": p.rankings.iter().map(|(c, l)| serde_json::json!({"category": c, "label": l})).collect::<Vec<_>>(),
 					"countries": Country::VARIANTS,
 					"certain": certain,
@@ -111,10 +111,9 @@ pub fn serve(
 		}
 	};
 	let (quoted, ran) = ((pool.clone(), buyer.clone(), ours.clone()), (pool.clone(), works.clone(), buyer, ours.clone()));
-	let (traded, bare_, ranked, stepped, made, looked, watched) = (
+	let (traded, bare_, ranked, made, looked, watched) = (
 		(pool.clone(), works.clone()),
 		(pool.clone(), works.clone()),
-		(pool.clone(), ours.clone()),
 		(pool.clone(), ours.clone()),
 		(pool.clone(), ours),
 		works.clone(),
@@ -204,28 +203,6 @@ pub fn serve(
 					ours_only(&ours, &headers)?;
 					bare(&area).check().map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 					Ok::<_, (StatusCode, String)>(Json(pool.write().expect("no writer panics").area(area)))
-				}
-			}),
-		)
-		.route(
-			"/step/{location}",
-			post(move |UrlPath(l): UrlPath<String>, headers: HeaderMap, Json(step): Json<Option<u32>>| {
-				let (pool, ours) = stepped.clone();
-				async move {
-					ours_only(&ours, &headers)?;
-					let mut pool = pool.write().expect("no writer panics");
-					let mut area = pool
-						.locations
-						.iter()
-						.find(|(at, _)| *at == l)
-						.ok_or((StatusCode::NOT_FOUND, format!("no location {l:?}")))?
-						.1
-						.clone();
-					match &mut area {
-						Area::City { step_m, .. } | Area::Point { step_m, .. } => *step_m = step,
-					}
-					bare(&area).check().map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-					Ok::<_, (StatusCode, String)>(Json(pool.area(area)))
 				}
 			}),
 		)
@@ -474,16 +451,11 @@ fn bare(area: &Area) -> Definition {
 	}
 }
 
-/// What the picker calls an area: its slug, its cover or its radius, and a step of its own.
+/// What a tab calls an area: its slug and its cover.
 fn extent(a: &Area) -> String {
-	let len = |m: f64| if m < 1000. { format!("{m:.0} m") } else { format!("{} km", (m / 100.).round() / 10.) };
-	let named = match a {
+	match a {
 		Area::City { slug, cover, .. } => format!("{slug} · {cover}"),
-		Area::Point { slug, radius_m, .. } => format!("{slug} · {} radius", len(*radius_m)),
-	};
-	match a.step_m() {
-		Some(s) => format!("{named} · {} step", len(f64::from(s))),
-		None => named,
+		Area::Point { slug, radius_m, .. } => format!("{slug} · {}", Cover::Radius(*radius_m)),
 	}
 }
 
@@ -550,7 +522,6 @@ mod tests {
 			center: LatLng { lat: 45.78, lng: 3.08 },
 			radius_m,
 			sampling: Sampling::Lattice,
-			step_m: None,
 		}
 	}
 
@@ -559,11 +530,8 @@ mod tests {
 	fn a_redefined_area_is_two_locations_told_apart() {
 		let mut p = Pool::default();
 		let (a, again, b) = (p.area(point(1000.)), p.area(point(1000.)), p.area(point(2000.)));
-		assert_eq!(
-			[a.as_str(), again.as_str(), b.as_str()],
-			["clermont · 1 km radius", "clermont · 1 km radius", "clermont · 2 km radius"]
-		);
+		assert_eq!([a.as_str(), again.as_str(), b.as_str()], ["clermont · 1 km", "clermont · 1 km", "clermont · 2 km"]);
 		let c = p.area(point(1000.04));
-		assert!(c.starts_with("clermont · 1 km radius @"), "{c}");
+		assert!(c.starts_with("clermont · 1 km @"), "{c}");
 	}
 }

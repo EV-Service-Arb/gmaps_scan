@@ -10,12 +10,8 @@ pub use crate::payload::Scale;
 /// The one Places request a study is built from.
 pub const SEARCH_TEXT: &str = "https://places.googleapis.com/v1/places:searchText";
 
-/// Of a [`Area::Point`].
+/// Of an area's radius.
 pub const MAX_RADIUS_M: f64 = 50_000.;
-
-/// Of an area's own lattice step; one is a whole number of [`STEP_UNIT_M`].
-pub const MAX_STEP_M: u32 = 10_000;
-pub const STEP_UNIT_M: u32 = 100;
 
 /// Places hands back no page past the third: a [`Reach::depth`] of none.
 pub const MAX_DEPTH: u8 = 3;
@@ -82,7 +78,7 @@ pub struct Node {
 	/// The square the sweep restricts to.
 	pub tile: crate::grid::Bbox,
 	pub step_m: f64,
-	/// The step before it was rounded to [`STEP_UNIT_M`].
+	/// The step before it was rounded to 100 m.
 	pub raw_m: f64,
 }
 
@@ -106,23 +102,25 @@ impl Definition {
 			!slug.is_empty() && slug.len() <= 64 && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
 			format!("area slug {slug:?} is not [a-z0-9-]{{1,64}}"),
 		)?;
-		if let Some(s) = a.step_m() {
+		let radius = |m: f64| {
 			ensure(
-				s > 0 && s <= MAX_STEP_M && s % STEP_UNIT_M == 0,
-				format!("step_m {s} is not a multiple of {STEP_UNIT_M} m up to {MAX_STEP_M} m"),
-			)?;
-		}
+				m.is_finite() && m > 0. && m <= MAX_RADIUS_M,
+				format!("a radius of {m} m is not a distance up to {MAX_RADIUS_M} m"),
+			)
+		};
 		match a {
-			Area::City { place, .. } => ensure(
-				!place.is_empty() && place.bytes().all(|b| b.is_ascii_alphanumeric()),
-				format!("place {place:?} is not a code of the grid's place column"),
-			)?,
+			Area::City { place, cover, .. } => {
+				ensure(
+					!place.is_empty() && place.bytes().all(|b| b.is_ascii_alphanumeric()),
+					format!("place {place:?} is not a code of the grid's place column"),
+				)?;
+				if let Cover::Radius(m) = cover {
+					radius(*m)?;
+				}
+			}
 			Area::Point { center, radius_m, .. } => {
 				center.check()?;
-				ensure(
-					radius_m.is_finite() && *radius_m > 0. && *radius_m <= MAX_RADIUS_M,
-					format!("radius_m {radius_m} is not a distance up to {MAX_RADIUS_M} m"),
-				)?;
+				radius(*radius_m)?;
 			}
 		}
 		if let Some(t) = &self.target {
@@ -181,16 +179,8 @@ pub fn trade_keyword(trade: &Gcid) -> Result<String, Invalid> {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Area {
 	/// A commune, by the code the grid's place column names it with. Its lattice is the city's alone,
-	/// so every study of it shares what any of them bought, unless it is at a step of its own.
-	City {
-		slug: String,
-		country: Country,
-		place: String,
-		cover: Cover,
-		/// None: read off the people under it.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		step_m: Option<u32>,
-	},
+	/// whatever covers it, so every study of it shares what any of them bought.
+	City { slug: String, country: Country, place: String, cover: Cover },
 	/// A circle named by hand, on a lattice of its own that nothing else shares.
 	Point {
 		slug: String,
@@ -198,23 +188,9 @@ pub enum Area {
 		center: LatLng,
 		radius_m: f64,
 		sampling: Sampling,
-		/// None: read off the people under it.
-		#[serde(default, skip_serializing_if = "Option::is_none")]
-		step_m: Option<u32>,
 	},
 }
 impl Area {
-	/// Whether its lattice is a city's own, which every study of the city asks the same tiles of.
-	pub fn shared(&self) -> bool {
-		matches!(self, Self::City { step_m: None, .. })
-	}
-
-	pub fn step_m(&self) -> Option<u32> {
-		match self {
-			Self::City { step_m, .. } | Self::Point { step_m, .. } => *step_m,
-		}
-	}
-
 	pub fn slug(&self) -> &str {
 		match self {
 			Self::City { slug, .. } | Self::Point { slug, .. } => slug,
@@ -228,14 +204,27 @@ impl Area {
 	}
 }
 
-/// The circle a city study frames, out of the city's people.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize, strum::Display)]
+/// The circle a city study frames.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Cover {
 	/// About the city's centre: the smallest radius holding 80 % of its people.
 	Core,
 	/// About any centre: the smallest circle holding 90 % of its people.
 	Hull,
+	/// Metres about the city's centre.
+	Radius(f64),
+}
+
+impl std::fmt::Display for Cover {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Core => f.write_str("Core"),
+			Self::Hull => f.write_str("Hull"),
+			Self::Radius(m) if *m < 1000. => write!(f, "{m:.0} m"),
+			Self::Radius(m) => write!(f, "{} km", (m / 100.).round() / 10.),
+		}
+	}
 }
 
 /// How a point's nodes are laid out.
@@ -484,7 +473,6 @@ mod tests {
 				country: Country::FR,
 				place: "69123".into(),
 				cover: Cover::Core,
-				step_m: None,
 			},
 			category: Some(Category {
 				trade: Gcid {

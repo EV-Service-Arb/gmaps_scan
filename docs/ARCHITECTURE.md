@@ -59,8 +59,8 @@ documents, never to the code.
    └──────────────────────────────────┘
 ```
 
-A study is a `Definition` (`_core`): an area (a city by the grid's place code, framed by its Core
-or its Hull, or a point and a radius) and a category, and for a ranking study the one business it
+A study is a `Definition` (`_core`): an area (a city by the grid's place code, framed by its Core,
+its Hull or a radius about its centre, or a point and a radius) and a category, and for a ranking study the one business it
 follows. The category drives
 the billed half. The sweep searches its trade's name in the country's language and each of its
 keywords, then each additional Google category's name. A competitor's tier is the first of those
@@ -134,11 +134,11 @@ Public archives are placement's own, under the work dir.
 Every search of a study is asked from the nodes of a sampling lattice (`_sources::lattice`): the
 sweep restricts to the square tile around a node, the probe and a ranking stand on the node, biased
 over the tile's area as a circle. The step is read off population, so a tile holds about
-`PEOPLE_PER_NODE` people and stays under the 60 results Google hands back for it, unless the area names its own; those 60 are still
+`PEOPLE_PER_NODE` people and stays under the 60 results Google hands back for it; those 60 are still
 all there is, and whoever ranks under them in a full tile is not on the map. A city's lattice is the
 city's own — its origin the city's centre, its step off everyone in its Core — whatever covers it,
 so every study of that city asks the same tiles and reuses what any of them bought. A point's lattice
-is its own and shared by nothing, as is a city's at a step it names (`Area::shared`).
+is its own and shared by nothing. A step is a pull's (`Reach::precision`), never an area's.
 
 Each answer is kept beside the node it was asked from (where, its step, its step before rounding) and
 its field mask, neither in its key. A node within a twentieth of a step of a held one is that one, and

@@ -2,8 +2,7 @@
 //! rings a step apart about its origin (docs/rings.typ). The sweep restricts to the tile of one step
 //! around a node; the probe and a ranking stand on the node itself.
 //!
-//! The step is read off population, so a tile holds about [`PEOPLE_PER_NODE`] people, unless the area
-//! names its own. A city's
+//! The step is read off population, so a tile holds about [`PEOPLE_PER_NODE`] people. A city's
 //! lattice is its own — square, origin at its centre, step off its Core circle — whatever the study,
 //! so every study of that city asks the same tiles.
 use eyre::{Result, ensure};
@@ -304,7 +303,7 @@ pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -
 		Ok(g.cells.iter().zip(people).filter(|(c, _)| frame.contains(c.centre())).map(|(_, p)| p).sum())
 	};
 	Ok(match &def.area {
-		Area::City { place, cover, step_m: own, .. } => {
+		Area::City { place, cover, .. } => {
 			let cells = grid::city(source, vintage, place, work)?;
 			let total: f64 = cells.iter().map(|(_, p)| p).sum();
 			ensure!(total > 0., "nobody lives in place {place:?}");
@@ -316,12 +315,13 @@ pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -
 				radius_m: holding(&cells, at, CORE * total),
 			};
 			let rho = people_in(&core)? / core.area_m2();
-			let raw = own.map_or_else(|| raw(rho), f64::from);
+			let raw = raw(rho);
 			Ground {
 				frame: match (ranked, cover) {
 					(Some(frame), _) => frame,
 					(None, Cover::Core) => core,
 					(None, Cover::Hull) => hull(&cells, HULL * total),
+					(None, Cover::Radius(m)) => Frame { center: at, radius_m: *m },
 				},
 				lattice: Lattice {
 					origin: at,
@@ -332,13 +332,7 @@ pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -
 				.settled(work)?,
 			}
 		}
-		Area::Point {
-			center,
-			radius_m,
-			sampling,
-			step_m: own,
-			..
-		} => {
+		Area::Point { center, radius_m, sampling, .. } => {
 			let area = Frame {
 				center: [center.lat, center.lng],
 				radius_m: *radius_m,
@@ -347,7 +341,7 @@ pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -
 			// several nodes in the circle however few live in it
 			let most = ((radius_m / 2. / 100.).floor() * 100.).max(100.);
 			let frame = ranked.unwrap_or(area);
-			let raw = own.map_or_else(|| raw(rho).min(most), f64::from);
+			let raw = raw(rho).min(most);
 			Ground {
 				frame,
 				lattice: Lattice {

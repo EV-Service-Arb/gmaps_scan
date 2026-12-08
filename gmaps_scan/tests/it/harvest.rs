@@ -73,7 +73,6 @@ fn every_held_ordering_is_read_off_its_request() {
 		center: LatLng { lat: 45.78, lng: 3.07 },
 		radius_m: testing::RADIUS_M,
 		sampling: Sampling::Lattice,
-		step_m: None,
 	};
 	let work = gmaps_scan::Work::at(&dir.0, Box::new(held.clone()));
 	let e = harvest(&[area], &work).unwrap();

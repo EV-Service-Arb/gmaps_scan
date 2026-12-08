@@ -8,7 +8,7 @@ use gmaps_scan_core::{
 	model::{Report, Summary, fmt},
 };
 use gmaps_scan_overlay::Legend;
-pub use imp::{activate, at, close, communes, make_area, open, quote, rank, restep, run};
+pub use imp::{activate, at, close, communes, open, pick, rank, run};
 use leptos::prelude::*;
 
 use crate::{
@@ -16,9 +16,6 @@ use crate::{
 	run::Quote,
 	tabs::{Keymap, Pool},
 };
-
-/// What the step control offers besides the one read off the people.
-const STEPS: [u32; 14] = [200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000];
 
 /// A pairing, by its labels; no category is the location on its own.
 type At = (Option<String>, String);
@@ -61,7 +58,8 @@ pub struct State {
 	pub active: RwSignal<usize>,
 	/// The two axes served, whether or not any pairing of them has a tab.
 	pub categories: RwSignal<Vec<String>>,
-	pub locations: RwSignal<Vec<String>>,
+	/// Each by its label.
+	pub locations: RwSignal<Vec<(String, gmaps_scan_core::Area)>>,
 	pub picker: RwSignal<Option<Pool>>,
 	/// A run and what it buys, until it is confirmed or not.
 	pub confirm: RwSignal<Option<(At, Quote)>>,
@@ -466,54 +464,6 @@ pub fn MapView() -> impl IntoView {
 			</div>
 			{move || {
 				let g = s.legend.get()?.grid?;
-				let mut steps = STEPS.to_vec();
-				if g.own && !steps.contains(&(g.step_m as u32)) {
-					steps.push(g.step_m as u32);
-					steps.sort_unstable();
-				}
-				Some(
-					view! {
-						<div class="row">
-							<label for="step">"Step"</label>
-							<select
-								id="step"
-								on:change=move |ev| {
-									let v = event_target_value(&ev);
-									restep(
-										s,
-										(!v.is_empty()).then(|| v.parse().expect("an option's value is a step")),
-									);
-								}
-							>
-								<option value="" prop:selected=!g.own>
-									{if g.own { "auto".to_owned() } else { format!("auto · {} m", g.step_m) }}
-								</option>
-								{steps
-									.into_iter()
-									.map(|m| {
-										view! {
-											<option value=m.to_string() prop:selected=g.own && g.step_m == f64::from(m)>
-												{format!("{m} m")}
-											</option>
-										}
-									})
-									.collect_view()}
-							</select>
-						</div>
-						{g
-							.own
-							.then(|| {
-								view! {
-									<p class="note">
-										"A step of its own shares no search with the location's other studies."
-									</p>
-								}
-							})}
-					},
-				)
-			}}
-			{move || {
-				let g = s.legend.get()?.grid?;
 				let reuse = g.reuse?;
 				Some(
 					view! {
@@ -822,13 +772,11 @@ mod imp {
 	pub fn at(_: State) -> Option<(Option<String>, String)> {
 		None
 	}
-	pub fn quote(_: State, _: (Option<String>, String)) {}
 	pub fn run(_: State, _: (Option<String>, String), _: Again) {}
 	pub fn activate(_: State, _: usize) {}
 	pub fn close(_: State, _: usize) {}
 	pub fn rank(_: State, _: gmaps_scan_core::Target) {}
-	pub fn make_area(_: State, _: gmaps_scan_core::Area) {}
-	pub fn restep(_: State, _: Option<u32>) {}
+	pub fn pick(_: State, _: Option<String>, _: gmaps_scan_core::Area, _: bool) {}
 	pub async fn communes(_: String) -> Result<Vec<(String, String, u64)>, String> {
 		unreachable!("a local resource is fetched in the page alone")
 	}
@@ -1008,12 +956,18 @@ mod imp {
 	#[derive(serde::Deserialize)]
 	struct Axes {
 		categories: Vec<String>,
-		locations: Vec<String>,
+		locations: Vec<Location>,
 		rankings: Vec<Ranking>,
 		countries: Vec<String>,
 		certain: bool,
 		old: String,
 		reach: gmaps_scan_core::Reach,
+	}
+
+	#[derive(serde::Deserialize)]
+	struct Location {
+		label: String,
+		area: gmaps_scan_core::Area,
 	}
 
 	#[derive(serde::Deserialize)]
@@ -1029,7 +983,7 @@ mod imp {
 			Err(e) => return s.banner.set(Some(format!("⚠ what is served never arrived — {e}"))),
 		};
 		s.categories.set(served.categories);
-		s.locations.set(served.locations);
+		s.locations.set(served.locations.into_iter().map(|l| (l.label, l.area)).collect());
 		s.rankings.set(served.rankings.into_iter().map(|r| (r.category, r.label)).collect());
 		s.countries.set(served.countries);
 		s.certain.set(served.certain);
@@ -1292,44 +1246,30 @@ mod imp {
 		get(&format!("/communes/{}", js_sys::encode_uri_component(&country))).await
 	}
 
-	/// `area` as a location of its own, under every category, opened on its own.
-	pub fn make_area(s: State, area: gmaps_scan_core::Area) {
+	/// `trade` over `area`, served under every category first where it is not yet; opened, or quoted
+	/// to `run`.
+	pub fn pick(s: State, trade: Option<String>, area: gmaps_scan_core::Area, run: bool) {
 		wasm_bindgen_futures::spawn_local(async move {
-			let made = text(gloo_net::http::Request::post("/area").json(&area))
-				.await
-				.and_then(|j| serde_json::from_str::<String>(&j).map_err(|e| format!("it did not parse — {e}")));
-			let label = match made {
-				Ok(label) => label,
-				Err(e) => return s.banner.set(Some(format!("⚠ a new area — {e}"))),
-			};
-			s.locations.update(|v| {
-				if !v.contains(&label) {
-					v.push(label.clone());
+			let served = s.locations.with_untracked(|v| v.iter().find(|(_, a)| *a == area).map(|(l, _)| l.clone()));
+			let label = match served {
+				Some(label) => label,
+				None => {
+					let made = text(gloo_net::http::Request::post("/area").json(&area))
+						.await
+						.and_then(|j| serde_json::from_str::<String>(&j).map_err(|e| format!("it did not parse — {e}")));
+					let label = match made {
+						Ok(label) => label,
+						Err(e) => return s.banner.set(Some(format!("⚠ a new area — {e}"))),
+					};
+					s.locations.update(|v| v.push((label.clone(), area)));
+					label
 				}
-			});
+			};
 			s.area_form.set(false);
-			open(s, None, label);
-		});
-	}
-
-	/// The active tab's location at `step`, none being the one read off its people, opened under its
-	/// category.
-	pub fn restep(s: State, step: Option<u32>) {
-		let (trade, location) = at(s).expect("the step is set over a study shown");
-		wasm_bindgen_futures::spawn_local(async move {
-			let made = text(gloo_net::http::Request::post(&format!("/step/{}", js_sys::encode_uri_component(&location))).json(&step))
-				.await
-				.and_then(|j| serde_json::from_str::<String>(&j).map_err(|e| format!("it did not parse — {e}")));
-			let label = match made {
-				Ok(label) => label,
-				Err(e) => return s.banner.set(Some(format!("⚠ {location} at another step — {e}"))),
-			};
-			s.locations.update(|v| {
-				if !v.contains(&label) {
-					v.push(label.clone());
-				}
-			});
-			open(s, trade, label);
+			match run {
+				true => quote(s, (trade, label)),
+				false => open(s, trade, label),
+			}
 		});
 	}
 
