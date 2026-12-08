@@ -165,7 +165,7 @@ the probe stand on level 0 alone, one page each.
 
 The host calls `asks` — what the study lacks next — buys those, and asks again, since whether a page or
 a quadrant is behind one is known only once it is answered; once none is lacking it calls `build`.
-`quote` is what it comes to: this round's searches, which are certain; the most it can, every tile to
+`filing` is how a category files what is held — each tier's competitors, what Excluded drops — and what a pull lacks: a host previews a definition with it, and keeps none. `quote` is what it comes to: this round's searches, which are certain; the most it can, every tile to
 the precision at the depth; and between them what is expected, what is held as it was answered and
 each root nothing is held of at the mean of those that are. Placement never counts a purchase.
 

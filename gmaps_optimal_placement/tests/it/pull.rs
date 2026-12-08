@@ -122,6 +122,38 @@ fn a_pull_is_asked_what_lies_behind_each_answer_until_none_is_lacking() {
 	assert!(p.dir.0.join(format!("studies/{}.json", p.def.id())).is_file(), "the definition is kept for `fit`");
 }
 
+/// A category is previewed over what is held: Excluded moves a competitor out of its tier and into what
+/// it dropped, nothing is bought, and the definition is not kept for `fit`.
+#[test]
+fn a_filing_moves_what_excluded_drops_and_keeps_nothing() {
+	let mut p = Pull::new("pull_filing");
+	let filing = |p: &Pull| gmaps_optimal_placement::load(&p.def).unwrap().filing(&p.work(None), WHOLE).unwrap();
+
+	let unpulled = filing(&p);
+	assert!(unpulled.competitors.is_empty() && unpulled.excluded.is_empty(), "nothing is held to file");
+	assert_eq!(unpulled.lacking.first, p.asks(None, WHOLE).len(), "it lacks the whole first round");
+
+	let now = SystemTime::now();
+	let rental = serde_json::json!({
+		"id": "rental", "displayName": {"text": "Loxam location"}, "rating": 4.0, "userRatingCount": 3,
+		"location": {"latitude": testing::CENTER.lat, "longitude": testing::CENTER.lng},
+	});
+	for a in p.asks(None, WHOLE) {
+		p.held.answer(&a, serde_json::json!({ "places": [stub(), rental.clone()] }), now);
+	}
+	let held = filing(&p);
+	assert_eq!(held.tiers.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Plombier"]);
+	assert_eq!(held.competitors.len(), 2, "{:?}", held.competitors);
+	assert!(held.excluded.is_empty());
+	assert_eq!(held.lacking.first, 0, "the sweep is held whole");
+
+	p.def.category.as_mut().unwrap().excluded.words.push("location".into());
+	let staged = filing(&p);
+	assert_eq!(staged.competitors.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["stub"]);
+	assert_eq!(staged.excluded.iter().map(|c| (c.id.as_str(), c.tier.as_str())).collect::<Vec<_>>(), [("rental", "Plombier")]);
+	assert!(!p.dir.0.join(format!("studies/{}.json", p.def.id())).is_file(), "a preview keeps no definition");
+}
+
 /// The level-0 lattice at three pages is every search a pull ever asked, to the byte, so the cache
 /// keeps answering what was bought before depth and precision were a pull's to choose.
 #[test]

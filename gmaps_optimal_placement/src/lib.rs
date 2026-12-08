@@ -7,18 +7,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eyre::{Result, WrapErr, bail, ensure};
 use gmaps_optimal_placement_core::{
-	Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, RankOut, Reach, SamplingOut, Scale, Searches, Target,
-	TierOut,
+	Area, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, RankOut, Reach, SamplingOut, Scale, Searches,
+	Target, TierOut,
 	model::CUTOFF,
 	payload::{self, PAST},
-	rank::{self, Biz, Feats, Rank},
+	rank::{self, Biz, Feats, Rank, Shop},
 };
+pub use gmaps_optimal_placement_sources::{Answered, Held, Ranking, Region, Work};
 use gmaps_optimal_placement_sources::{
-	Frame, GridSource, Ground, Lattice, grid,
+	Frame, GridSource, Ground, Lattice, grid, harvest,
 	lattice::{self, Tiles},
 	poi, probe,
 };
-pub use gmaps_optimal_placement_sources::{Held, Ranking, Region, Work};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -112,36 +112,6 @@ impl Study {
 		Ok(Cells { grid, demand, layers })
 	}
 
-	/// The ordering evidence this study contributes: the inventory sweep's, and whatever the probe
-	/// asked from its nodes. A ranking's sweep is its area's, and harvested there. Out of what is held,
-	/// so a pairing nobody has ever pulled costs nothing and is `None`.
-	pub fn observations(&self, work: &Work) -> Result<Option<Evidence>> {
-		let c = self
-			.def
-			.category
-			.as_ref()
-			.ok_or_else(|| eyre::eyre!("{} is an area on its own, with no competitor to order", self.name))?;
-		let s = self.sampled(work)?;
-		let cells = self.cells(&s.frame, work)?;
-		let inv = poi::cached(c, s.tiles, &s.frame, work)?;
-		let s = Sampled { tiles: Vec::new().into(), ..s };
-		let mut obs = match self.def.target {
-			None => inv.obs,
-			Some(_) => Vec::new(),
-		};
-		let swept = obs.len();
-		obs.extend(probe::orderings(probe::cached(work, &plan(c, &s))?));
-		eprintln!("{}: {swept} orderings from the inventory sweep, {} from the probe", self.name, obs.len() - swept);
-		if obs.is_empty() {
-			return Ok(None);
-		}
-		Ok(Some(Evidence {
-			pois: inv.pois,
-			places: cells.grid.cells.iter().map(|c| c.place.clone()).collect(),
-			rankings: obs,
-		}))
-	}
-
 	/// The Places searches a pull of this study at `reach` buys next; none for an area on its own.
 	/// Whether a page or a quadrant is behind one is known only once it is answered, so a pull asks
 	/// again until none is lacking. A ranking buys one page of each of its node searches, whatever the reach.
@@ -178,6 +148,25 @@ impl Study {
 				})
 			}
 		}
+	}
+
+	/// How its category files what is held, and what a pull at `reach` lacks: a preview, so the
+	/// definition is not kept for `fit`.
+	pub fn filing(&self, work: &Work, reach: Reach) -> Result<gmaps_optimal_placement_core::Filing> {
+		let c = self
+			.def
+			.category
+			.as_ref()
+			.ok_or_else(|| eyre::eyre!("{} is an area on its own, with nothing to file", self.name))?;
+		ensure!(self.def.target.is_none(), "{} is a ranking, whose sweep is its area's", self.name);
+		let s = self.sampled(work)?;
+		let inv = poi::cached(c, s.tiles, &s.frame, work)?;
+		Ok(gmaps_optimal_placement_core::Filing {
+			tiers: poi::tiers(c)?.into_iter().map(|(name, weight)| TierOut { name, weight }).collect(),
+			lacking: inv.quote(reach)?,
+			competitors: inv.pois,
+			excluded: inv.excluded,
+		})
 	}
 
 	/// Out of what is held: a study whose searches are not all there opens on what is, and its notice
@@ -299,12 +288,63 @@ impl Study {
 	}
 }
 
-/// What a study collected of how Google orders its competitors, for a fit to read.
+/// What is held of how Google orders competitors in one area's frame, for a fit to read.
 pub struct Evidence {
-	pub pois: Vec<Poi>,
-	/// Administrative labels in the study's frame.
+	pub shops: Vec<Shop>,
+	/// Administrative labels in the frame.
 	pub places: Vec<String>,
 	pub rankings: Vec<Ranking>,
+}
+
+/// Every ordering `work`'s [`Held`] holds, each read off its own request, in the context of the
+/// smallest of `areas`' frames holding where it was asked from: each read once. Out of what is held,
+/// so it costs nothing.
+pub fn harvest(areas: &[Area], work: &Work) -> Result<Vec<Evidence>> {
+	let held = harvest::held(work)?;
+	let mut framed: Vec<(Frame, Vec<String>)> = Vec::new();
+	for area in areas {
+		let study = load(&Definition {
+			area: area.clone(),
+			category: None,
+			target: None,
+		})?;
+		let Ground { frame, .. } = lattice::ground(&study.def, study.grid.source, study.grid.vintage, work)?;
+		if framed.iter().any(|(f, _)| *f == frame) {
+			continue;
+		}
+		let grid = grid::load(study.grid.source, study.grid.vintage, frame.bbox(), work)?;
+		let places = grid.cells.iter().filter(|c| frame.contains(c.centre())).map(|c| c.place.clone()).collect();
+		framed.push((frame, places));
+	}
+	let mut rankings: Vec<Vec<Ranking>> = vec![Vec::new(); framed.len()];
+	let (all, mut outside) = (held.rankings.len(), 0);
+	for r in held.rankings {
+		let at = match r.from {
+			Region::Tile(b) => [(b.lat[0] + b.lat[1]) / 2., (b.lon[0] + b.lon[1]) / 2.],
+			Region::Node(at, _) => at,
+		};
+		match (0..framed.len())
+			.filter(|&i| framed[i].0.contains(at))
+			.min_by(|&a, &b| framed[a].0.radius_m.total_cmp(&framed[b].0.radius_m))
+		{
+			Some(i) => rankings[i].push(r),
+			None => outside += 1,
+		}
+	}
+	eprintln!(
+		"{all} orderings held, {outside} of them asked outside every area; {} pages asked after a first page no version held",
+		held.orphans
+	);
+	Ok(framed
+		.into_iter()
+		.zip(rankings)
+		.filter(|(_, r)| !r.is_empty())
+		.map(|((frame, places), rankings)| Evidence {
+			shops: held.shops.iter().filter(|s| frame.contains([s.lat, s.lng])).cloned().collect(),
+			places,
+			rankings,
+		})
+		.collect())
 }
 
 /// A definition over its country's base, the area on top, then the category's demand columns and

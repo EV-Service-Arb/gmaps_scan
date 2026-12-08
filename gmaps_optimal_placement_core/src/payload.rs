@@ -103,6 +103,19 @@ pub struct TierOut {
 	pub weight: f64,
 }
 
+/// How a category files what a study's sweep holds, before anything is built of it: a host previews
+/// a category with it, and nothing of it is kept.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct Filing {
+	pub tiers: Vec<TierOut>,
+	/// Each under its [`Poi::tier`], most reviewed first.
+	pub competitors: Vec<Poi>,
+	/// What Excluded dropped, each under the tier its search would have given it.
+	pub excluded: Vec<Poi>,
+	/// What a pull at the reach it was asked at buys.
+	pub lacking: crate::Searches,
+}
+
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 pub struct PoiOut {
 	#[serde(flatten)]

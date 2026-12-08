@@ -79,6 +79,8 @@ pub enum Region {
 /// holds over every tile.
 pub struct Inventory {
 	pub pois: Vec<Poi>,
+	/// What Excluded dropped in the frame, each filed under the tier its search would have given it.
+	pub excluded: Vec<Poi>,
 	pub obs: Vec<Ranking>,
 	/// Pages this was answered with: what a pull asks again, if every tile fills as it did.
 	pub calls: usize,
@@ -158,7 +160,7 @@ impl Inventory {
 /// yields nothing, which is how a refit reads evidence without turning into a purchase.
 ///
 /// A place is a competitor of the first tier whose search found it ([`queries`]), unless its name
-/// holds an excluded word or its primary type is an excluded one. Places shows no Business Profile
+/// holds an excluded word or its primary type is an excluded one: then it is [`Inventory::excluded`]. Places shows no Business Profile
 /// category, so which search found a place is all that says what it is filed under. Every tile's
 /// answer is read, whatever its level; an ordering is only ever one as Google handed it back.
 pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> Result<Inventory> {
@@ -208,7 +210,7 @@ pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> 
 			eprintln!("  past `age.inventory` — shops have opened and closed since. A pull re-asks, and costs a day's quota");
 		}
 	}
-	let mut out = Vec::new();
+	let (mut out, mut excluded) = (Vec::new(), Vec::new());
 	for (id, (p, at, tier)) in &raw {
 		match p["businessStatus"].as_str() {
 			None | Some("OPERATIONAL") => {}
@@ -219,10 +221,7 @@ pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> 
 		};
 		let primary = p["primaryType"].as_str().unwrap_or_default(); // Places omits it for a place it typed as nothing
 		let folded = name.to_lowercase();
-		let excluded = &category.excluded;
-		if excluded.words.iter().any(|w| folded.contains(w.as_str())) || excluded.types.iter().any(|t| t == primary) {
-			continue;
-		}
+		let dropped = category.excluded.words.iter().any(|w| folded.contains(w.as_str())) || category.excluded.types.iter().any(|t| t == primary);
 		let (lat, lng) = (p["location"]["latitude"].as_f64(), p["location"]["longitude"].as_f64());
 		let (Some(lat), Some(lng)) = (lat, lng) else {
 			bail!("Places result {name:?} has no location: {p}")
@@ -231,7 +230,7 @@ pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> 
 		if !frame.contains([lat, lng]) {
 			continue;
 		}
-		out.push(Poi {
+		let poi = Poi {
 			id: id.clone(),
 			name: name.to_owned(),
 			addr: p["formattedAddress"].as_str().unwrap_or_default().to_owned(),
@@ -245,7 +244,11 @@ pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> 
 			tel: p["nationalPhoneNumber"].as_str().unwrap_or_default().to_owned(),
 			tier: tiers[*tier].0.clone(),
 			fetched_s: at.duration_since(UNIX_EPOCH).wrap_err("a cached answer is dated before 1970")?.as_secs(),
-		});
+		};
+		match dropped {
+			true => excluded.push(poi),
+			false => out.push(poi),
+		}
 	}
 	out.sort_by(|a, b| b.n_rev.total_cmp(&a.n_rev));
 	eprintln!("places: {} raw over {} searches, {calls} calls, {} kept", raw.len(), obs.len(), out.len());
@@ -270,6 +273,7 @@ pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> 
 		.collect();
 	Ok(Inventory {
 		pois: out,
+		excluded,
 		obs,
 		calls,
 		held,
