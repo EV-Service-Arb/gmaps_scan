@@ -6,7 +6,7 @@
 
 = `Sampling::Rings` — a point's nodes on rings
 
-Read off `gmaps_optimal_placement_sources/src/lattice.rs`. Every number below is computed at render from
+Read off `gmaps_scan_sources/src/lattice.rs`. Every number below is computed at render from
 the counts in `layouts`, at step $s = 1$, out to ring 5.
 
 A point that says `rings` stands on a node at its centre — the target's `at` for a ranking — and on rings

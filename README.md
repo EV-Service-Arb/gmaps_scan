@@ -1,23 +1,23 @@
-# gmaps_optimal_placement
+# gmaps_scan
 ![Minimum Supported Rust Version](https://img.shields.io/badge/nightly-2026--06--29+-ab6000.svg)
 ![Newest Supported Nightly](https://img.shields.io/badge/nightly-2026--07--14-ab6000.svg)
-![Lines Of Code](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_optimal_placement-loc.json)
-![Build time](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_optimal_placement-build.json)
-![Test time](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_optimal_placement-test.json)
+![Lines Of Code](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_scan-loc.json)
+![Build time](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_scan-build.json)
+![Test time](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_scan-test.json)
 <br>
-[![errors](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_optimal_placement-errors.json)](https://github.com/EV-Service-Arb/gmaps_optimal_placement/actions/workflows/errors.yml?query=branch%3Amain)
-[![warnings](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_optimal_placement-warnings.json)](https://github.com/EV-Service-Arb/gmaps_optimal_placement/actions/workflows/warnings.yml?query=branch%3Amain)
+[![errors](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_scan-errors.json)](https://github.com/EV-Service-Arb/gmaps_scan/actions/workflows/errors.yml?query=branch%3Amain)
+[![warnings](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/valeratrades/b48e6f02c61942200e7d1e3eeabf9bcb/raw/gmaps_scan-warnings.json)](https://github.com/EV-Service-Arb/gmaps_scan/actions/workflows/warnings.yml?query=branch%3Amain)
 
 Where should a service business open?
 
 A study is a category over an area. The area — a city's outline or a circle, over a country's base —
 gives the statistical grid behind it; the category, a trade set up in a country, gives
 the Google categories and keywords its competitors are found and scored by, and how demand follows
-from the columns the grid publishes. `gmaps_optimal_placement` paints that demand under the
+from the columns the grid publishes. `gmaps_scan` paints that demand under the
 competitors already on the ground: a library, and a GUI that opens its studies and buys what they
 lack of Google Places. How much any one competitor
-counts is fitted, not guessed: `gmaps_optimal_placement fit` estimates what Google's ordering
-rewards, over the orderings the queries cache already holds. `gmaps_optimal_placement
+counts is fitted, not guessed: `gmaps_scan fit` estimates what Google's ordering
+rewards, over the orderings the queries cache already holds. `gmaps_scan
 strength` is what says that estimate is worth painting: every candidate model cross-validated over
 the same orderings, and a refusal if counting every competitor the same does as well.
 
@@ -34,7 +34,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the invariants, and
 </summary>
 
 ```sh
-cargo install --path gmaps_optimal_placement
+cargo install --path gmaps_scan
 ```
 
 
@@ -54,15 +54,15 @@ cargo install --path gmaps_optimal_placement
 #   depth = 2;
 #   precision = 1;
 
-# Refit the ranking model over every ordering the queries cache holds, in the areas studied.
-gmaps_optimal_placement fit
+# Refit the ranking model over every ordering the work dir holds.
+gmaps_scan fit
 
 # Show the schema of a country's base.
-gmaps_optimal_placement schema base
+gmaps_scan schema base
 
 # Find the towns in a country that are worth a study. Count what a cadastre draws, per commune, and
 # divide by a column of the grid. Towns below the floor are not counted, and not downloaded.
-gmaps_optimal_placement misc france pool --per ind --floor 2000
+gmaps_scan misc france pool --per ind --floor 2000
 ```
 
 From a checkout, the GUI on 127.0.0.1:52850: pick a category and a location side by side, `t` for

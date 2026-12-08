@@ -1,1 +1,1 @@
-cargo install --path gmaps_optimal_placement
+cargo install --path gmaps_scan

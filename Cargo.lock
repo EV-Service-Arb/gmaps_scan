@@ -2204,13 +2204,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmaps_optimal_placement"
+name = "gmaps_scan"
 version = "0.1.0"
 dependencies = [
  "eyre",
- "gmaps_optimal_placement",
- "gmaps_optimal_placement_core",
- "gmaps_optimal_placement_sources",
+ "gmaps_scan",
+ "gmaps_scan_core",
+ "gmaps_scan_sources",
  "insta",
  "schemars",
  "serde",
@@ -2220,18 +2220,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmaps_optimal_placement_cli"
+name = "gmaps_scan_cli"
 version = "0.1.0"
 dependencies = [
  "clap",
  "color-eyre",
  "eyre",
- "gmaps_optimal_placement",
- "gmaps_optimal_placement_core",
- "gmaps_optimal_placement_misc",
- "gmaps_optimal_placement_rank",
- "gmaps_optimal_placement_sources",
- "gmaps_optimal_placement_web",
+ "gmaps_scan",
+ "gmaps_scan_core",
+ "gmaps_scan_misc",
+ "gmaps_scan_rank",
+ "gmaps_scan_sources",
+ "gmaps_scan_web",
  "indexmap",
  "rusqlite",
  "schemars",
@@ -2244,7 +2244,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmaps_optimal_placement_core"
+name = "gmaps_scan_core"
 version = "0.1.0"
 dependencies = [
  "evalexpr",
@@ -2262,23 +2262,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmaps_optimal_placement_misc"
+name = "gmaps_scan_misc"
 version = "0.1.0"
 dependencies = [
  "clap",
  "eyre",
  "flate2",
- "gmaps_optimal_placement_sources",
+ "gmaps_scan_sources",
  "indexmap",
  "serde_json",
  "ureq",
 ]
 
 [[package]]
-name = "gmaps_optimal_placement_overlay"
+name = "gmaps_scan_overlay"
 version = "0.1.0"
 dependencies = [
- "gmaps_optimal_placement_core",
+ "gmaps_scan_core",
  "js-sys",
  "serde",
  "serde_json",
@@ -2287,22 +2287,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmaps_optimal_placement_rank"
+name = "gmaps_scan_rank"
 version = "0.1.0"
 dependencies = [
  "eyre",
- "gmaps_optimal_placement_core",
- "gmaps_optimal_placement_sources",
+ "gmaps_scan_core",
+ "gmaps_scan_sources",
  "indexmap",
 ]
 
 [[package]]
-name = "gmaps_optimal_placement_sources"
+name = "gmaps_scan_sources"
 version = "0.1.0"
 dependencies = [
  "csv",
  "eyre",
- "gmaps_optimal_placement_core",
+ "gmaps_scan_core",
  "indexmap",
  "schemars",
  "serde",
@@ -2314,7 +2314,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmaps_optimal_placement_web"
+name = "gmaps_scan_web"
 version = "0.1.0"
 dependencies = [
  "any_spawner",
@@ -2325,9 +2325,9 @@ dependencies = [
  "eyre",
  "futures-util",
  "gloo-net",
- "gmaps_optimal_placement",
- "gmaps_optimal_placement_core",
- "gmaps_optimal_placement_overlay",
+ "gmaps_scan",
+ "gmaps_scan_core",
+ "gmaps_scan_overlay",
  "js-sys",
  "leptos",
  "leptos_axum",

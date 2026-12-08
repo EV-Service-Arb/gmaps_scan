@@ -2,7 +2,7 @@
 
 There is no code here: a study is a **category over an area**, as a definition kept under the work
 dir's `studies/` carries them. The country's base under it is compiled into the library
-(`gmaps_optimal_placement/bases/<CC>.toml`).
+(`gmaps_scan/bases/<CC>.toml`).
 
 ```
           the library's bases/FR.toml          grid, nv, cars, the base layers

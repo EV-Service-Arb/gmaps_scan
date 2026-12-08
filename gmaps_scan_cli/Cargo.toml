@@ -1,0 +1,35 @@
+[package]
+name = "gmaps_scan_cli"
+description = "The placement CLI: refit and cross-validate the ranking model, country reconnaissance, and the GUI over the work dir"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "gmaps_scan"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+color-eyre.workspace = true
+eyre.workspace = true
+gmaps_scan.workspace = true
+gmaps_scan_core.workspace = true
+gmaps_scan_misc.workspace = true
+gmaps_scan_rank.workspace = true
+gmaps_scan_sources.workspace = true
+gmaps_scan_web.workspace = true
+indexmap.workspace = true
+rusqlite.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+smart-default.workspace = true
+ureq = { workspace = true, features = ["json"] }
+v_utils = { workspace = true, features = ["cli", "macros"] }
+
+[lints]
+workspace = true

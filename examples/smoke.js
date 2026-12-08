@@ -4,7 +4,7 @@
  *
  * Only what is genuinely browser-shaped lives here: the island hydrates, the picker takes a pairing,
  * the overlay paints and its dots attach. The model's own numbers are `cargo t -p
- * gmaps_optimal_placement_core`'s.
+ * gmaps_scan_core`'s.
  *
  * The pairing is one the work dir holds a definition of, picked by the start of its labels:
  * SMOKE_CATEGORY, SMOKE_LOCATION. A run of it is bought of a Places played here, on SMOKE_PLACES_PORT,

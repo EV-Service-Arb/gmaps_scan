@@ -1,4 +1,4 @@
-# gmaps_optimal_placement
+# gmaps_scan
 
 Where should a service business open. An area and the country base under it describe the ground
 and the statistical grid behind it; a category — one setting of a trade, which is one of Google's
@@ -14,7 +14,7 @@ documents, never to the code.
   a category · an area · bases/<CC>.toml ─── a Definition, addressed by its SHA-256
                    │
    ┌───────────────┴───────────────────────────────────────────┐
-   │ gmaps_optimal_placement_sources        network, work dir  │
+   │ gmaps_scan_sources        network, work dir  │
    │   GridSource ─ INSEE 200 m · GEOSTAT 1 km · ACS by BG     │
    │   lattice ─ where every search is asked from              │
    │   poi, probe ─ the sweep and the probe, out of Held       │
@@ -22,11 +22,11 @@ documents, never to the code.
    └──────┬────────────────────────────────────┬───────────────┘
           │                                    │  the grid rolled up by commune
           │                    ┌───────────────┴───────────────────────────┐
-          │                    │ gmaps_optimal_placement_misc              │
+          │                    │ gmaps_scan_misc              │
           │                    │   what a cadastre draws, per commune      │
           │                    └───────────────────────────────────────────┘
    ┌──────┴────────────────────────────────────────────────────┐
-   │ gmaps_optimal_placement_core     no I/O, wasm-safe        │
+   │ gmaps_scan_core     no I/O, wasm-safe        │
    │   Definition · Category · Ask · Country — the vocabulary  │
    │   Reproject · CellId · Grid · Expr                        │
    │   rank — features, Plackett–Luce, COEF, divisors          │
@@ -35,25 +35,25 @@ documents, never to the code.
    └───────┬─────────────────────────────────┬─────────────────┘
            │                                 │
    ┌───────┴────────────────────────┐  ┌─────┴──────────────────────────┐
-   │ gmaps_optimal_placement        │  │ gmaps_optimal_placement_overlay│
+   │ gmaps_scan        │  │ gmaps_scan_overlay│
    │   load · asks · build          │  │   Overlay · Scene · paint.js   │
    │   pressure, at build           │  │   (wasm)                       │
    │   bases compiled in            │  │                                │
    └───────┬──────────────┬─────────┘  └─────┬───────────────┬──────────┘
            │                                                 │
            │   ┌──────────────────────────────────────────┐  │
-           ├──▶│ gmaps_optimal_placement_web   the GUI    │◀─┘
+           ├──▶│ gmaps_scan_web   the GUI    │◀─┘
            │   │   ssr: serve — the axes, one build apiece│
            │   │   hydrate: tabs · picker · pins · panel  │
            │   └──────────────────────┬───────────────────┘
    ┌───────┴──────────────────────────┴──────┐
-   │ gmaps_optimal_placement_cli             │
+   │ gmaps_scan_cli             │
    │   view · fit · strength · misc · schema │
    │   Held: its queries cache (sqlite)      │
    │   run: a pull of Google Places into it  │
    └───────┬─────────────────────────────────┘
    ┌───────┴──────────────────────────┐
-   │ gmaps_optimal_placement_rank     │
+   │ gmaps_scan_rank     │
    │   Observed · Strategy · Strength │
    │   Adam, k-fold, the league table │
    └──────────────────────────────────┘
@@ -99,11 +99,11 @@ arithmetic: `Model::try_new` rescores the competitors, which checks the payload 
 `rank::COEF` and splits each score by search for its mark, and the what-if scores one business that
 does not exist yet.
 
-Where a fitted model *comes from* never reaches wasm at all. `gmaps_optimal_placement_rank` holds
+Where a fitted model *comes from* never reaches wasm at all. `gmaps_scan_rank` holds
 the optimiser, the entrants and the cross-validation, and is linked only by a host that fits: an
 entrant may carry whatever it needs without that landing in the browser.
 
-Both sides are Rust. `gmaps_optimal_placement_core` is wasm-safe and holds the model, so the same code that
+Both sides are Rust. `gmaps_scan_core` is wasm-safe and holds the model, so the same code that
 `cargo t` pins against a fixture is the code the browser runs.
 
 ## The library and its hosts
@@ -188,7 +188,7 @@ format, whole and named as passed over, from a corrupt one, an error.
 ## Invariants
 
 - **Reprojection is exact or the build fails.** A silently shifted grid is the one bug that looks
-  fine and is entirely wrong. Reference points are pinned in `gmaps_optimal_placement_core::proj`.
+  fine and is entirely wrong. Reference points are pinned in `gmaps_scan_core::proj`.
 - **No fallbacks on missing or malformed data.** A cell that will not parse is an error, never a
   zero. Imputed-versus-observed provenance survives to the map.
 - **Config defines the model; code defines the mechanism.** Anything a study would want to vary
@@ -211,7 +211,7 @@ format, whole and named as passed over, from a corrupt one, an error.
   fit over every ordering its `Held` holds, and `rank::LAMBDA_M` what it
   implies. Nudging a coefficient because the map looks wrong turns a measurement back into the
   guess it replaced.
-- **A model earns the map out of sample.** `gmaps_optimal_placement strength` cross-validates every
+- **A model earns the map out of sample.** `gmaps_scan strength` cross-validates every
   entrant over the same orderings, held out by the region each was asked from, and refuses the table
   if counting every competitor the same predicts Google as well. An in-sample likelihood cannot tell
   a fitted weight from a memorised one, and a memorised one paints a map that looks decided.

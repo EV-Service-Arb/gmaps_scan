@@ -1,0 +1,27 @@
+[package]
+name = "gmaps_scan_sources"
+description = "Statistical grids and point-of-interest inventories for gmaps_scan"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+csv.workspace = true
+eyre.workspace = true
+gmaps_scan_core.workspace = true
+indexmap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+shapefile.workspace = true
+ureq.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+zip.workspace = true
+
+[lints]
+workspace = true

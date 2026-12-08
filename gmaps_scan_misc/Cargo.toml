@@ -1,0 +1,21 @@
+[package]
+name = "gmaps_scan_misc"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Whole-country counts of a thing the cadastre draws, per administrative unit"
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+eyre.workspace = true
+flate2.workspace = true
+gmaps_scan_sources.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+
+[lints]
+workspace = true

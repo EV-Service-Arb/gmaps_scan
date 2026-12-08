@@ -14,7 +14,7 @@
         build_rust = v_flakes.rs.build_nightly system;
         pre-commit-check = pre-commit-hooks.lib.${system}.run (v_flakes.files.preCommit { inherit pkgs; stripClaudeSignature = true; });
         # the CLI's binary, which keeps the library's name
-        pname = "gmaps_optimal_placement";
+        pname = "gmaps_scan";
         # inherited from the workspace, so it is not in the member's own `[package]`
         version = (pkgs.lib.importTOML ./Cargo.toml).workspace.package.version;
         stdenv = pkgs.stdenvAdapters.useMoldLinker pkgs.stdenv;
@@ -59,8 +59,8 @@
           text = ''
             [ $# -ge 2 ] || { echo "usage: nix run .#misc <country> <tally> [--per <column>] [--floor <n>]" >&2; exit 1; }
             cd "$(git rev-parse --show-toplevel)"
-            out="''${XDG_CACHE_HOME:-$HOME/.cache}/gmaps_optimal_placement/out/misc-$1-$2.html"
-            cargo run -p gmaps_optimal_placement_cli -- misc "$@" --out "$out"
+            out="''${XDG_CACHE_HOME:-$HOME/.cache}/gmaps_scan/out/misc-$1-$2.html"
+            cargo run -p gmaps_scan_cli -- misc "$@" --out "$out"
             xdg-open "$out"
           '';
         };
@@ -71,16 +71,16 @@
           let cli = pkgs."wasm-bindgen-cli_${lib.replaceStrings [ "." ] [ "_" ] wasmBindgen}" or (throw "nixpkgs has no wasm-bindgen-cli ${wasmBindgen}, the lock's wasm-bindgen"); in
           assert lib.assertMsg (cli.version == wasmBindgen) "wasm-bindgen-cli ${cli.version} is not the lock's wasm-bindgen ${wasmBindgen}";
           cli;
-        # gmaps_optimal_placement_overlay as a page imports it: wasm-bindgen's module, its .d.ts, the wasm
+        # gmaps_scan_overlay as a page imports it: wasm-bindgen's module, its .d.ts, the wasm
         overlay = rustPlatform.buildRustPackage {
-          pname = "gmaps_optimal_placement_overlay";
+          pname = "gmaps_scan_overlay";
           inherit version cargoLock;
           src = pkgs.lib.cleanSource ./.;
           nativeBuildInputs = [ wasm-bindgen-cli pkgs.binaryen ];
           buildPhase = ''
             runHook preBuild
-            cargo build --release -p gmaps_optimal_placement_overlay --target wasm32-unknown-unknown
-            wasm-bindgen --target web --out-dir "$out" --out-name overlay target/wasm32-unknown-unknown/release/gmaps_optimal_placement_overlay.wasm
+            cargo build --release -p gmaps_scan_overlay --target wasm32-unknown-unknown
+            wasm-bindgen --target web --out-dir "$out" --out-name overlay target/wasm32-unknown-unknown/release/gmaps_scan_overlay.wasm
             wasm-opt -Oz "$out/overlay_bg.wasm" -o "$out/overlay_bg.wasm"
             runHook postBuild
           '';
@@ -91,9 +91,9 @@
         # The server (`ssr`, inside the CLI) and the wasm client (`hydrate`) are separate compilations;
         # this is the one place that knows how to produce the client, under `site`'s pkg/.
         client = site: ''
-          cargo build -p gmaps_optimal_placement_web --lib --target wasm32-unknown-unknown --no-default-features --features hydrate
-          wasm-bindgen --target web --out-dir ${site}/pkg --out-name gmaps_optimal_placement_web \
-            target/wasm32-unknown-unknown/debug/gmaps_optimal_placement_web.wasm
+          cargo build -p gmaps_scan_web --lib --target wasm32-unknown-unknown --no-default-features --features hydrate
+          wasm-bindgen --target web --out-dir ${site}/pkg --out-name gmaps_scan_web \
+            target/wasm32-unknown-unknown/debug/gmaps_scan_web.wasm
         '';
         # `dev [-c <category>] [-o] [--spend-real-quota-i-am-human]` — the GUI, from this checkout
         dev = pkgs.writeShellApplication {
@@ -102,7 +102,7 @@
           text = ''
             cd "$(git rev-parse --show-toplevel)"
             ${client "target/site"}
-            exec cargo run -p gmaps_optimal_placement_cli -- view --port ${toString SA_PORTS} --site target/site "$@"
+            exec cargo run -p gmaps_scan_cli -- view --port ${toString SA_PORTS} --site target/site "$@"
           '';
         };
         # The GUI in headless Chromium: the picker, one pairing loaded, the map painted. Served on the
@@ -113,7 +113,7 @@
           text = ''
             cd "$(git rev-parse --show-toplevel)"
             ${client "target/smoke"}
-            cargo build -p gmaps_optimal_placement_cli # a cold compile outlasts any wait for the port
+            cargo build -p gmaps_scan_cli # a cold compile outlasts any wait for the port
             port=${toString (SA_PORTS + 1)}
             # a run is bought of the Places smoke.js plays, into a queries cache of its own
             own=$(mktemp -d)
@@ -124,13 +124,13 @@
               page=$1
               shift
               rm -f "$own"/queries.db*
-              GOP_PLACES_STUB="http://127.0.0.1:$SMOKE_PLACES_PORT" target/debug/gmaps_optimal_placement \
+              GOP_PLACES_STUB="http://127.0.0.1:$SMOKE_PLACES_PORT" target/debug/gmaps_scan \
                 --queries-cache "$own/queries.db" --places-key smoke \
                 view --port "$port" --site target/smoke "$@" &
               server=$!
               up=
               for _ in $(seq 120); do
-                curl -sf -o /dev/null "http://127.0.0.1:$port/pkg/gmaps_optimal_placement_web.js" && { up=1; break; }
+                curl -sf -o /dev/null "http://127.0.0.1:$port/pkg/gmaps_scan_web.js" && { up=1; break; }
                 sleep 1
               done
               [ -n "$up" ] || { echo "server never came up" >&2; exit 1; }
@@ -140,7 +140,7 @@
             }
             smoked asked "$@"
             smoked certain --spend-real-quota-i-am-human "$@"
-            node examples/smoke_open.js target/debug/gmaps_optimal_placement view --port "$((port + 1))" --site target/smoke "$@"
+            node examples/smoke_open.js target/debug/gmaps_scan view --port "$((port + 1))" --site target/smoke "$@"
           '';
         };
         help = pkgs.writeShellApplication {
@@ -161,9 +161,9 @@
             nix run .#misc <country> <tally>  which towns in a country to write a study about at all:
                                             pool | building | parcel per --per column, --floor to skip hamlets
             nix run .#help                  this
-            cached archives and API responses live under $XDG_CACHE_HOME/gmaps_optimal_placement
+            cached archives and API responses live under $XDG_CACHE_HOME/gmaps_scan
             a study is a category over an area, on the country's base
-            compiled into the library, which `gmaps_optimal_placement schema base` describes.
+            compiled into the library, which `gmaps_scan schema base` describes.
             EOF
           '';
         };
@@ -183,7 +183,7 @@
             buildInputs = with pkgs; [ openssl.dev ];
             nativeBuildInputs = with pkgs; [ pkg-config tailwindcss_4 ]; # tailwind: the web crate's build.rs
             src = pkgs.lib.cleanSource ./.;
-            cargoBuildFlags = [ "-p" "gmaps_optimal_placement_cli" ];
+            cargoBuildFlags = [ "-p" "gmaps_scan_cli" ];
             doCheck = false;
             auditable = false; # cargo-auditable doesn't support edition 2024
           };

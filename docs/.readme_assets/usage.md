@@ -11,14 +11,14 @@
 #   precision = 1;
 
 # Refit the ranking model over every ordering the work dir holds.
-gmaps_optimal_placement fit
+gmaps_scan fit
 
 # Show the schema of a country's base.
-gmaps_optimal_placement schema base
+gmaps_scan schema base
 
 # Find the towns in a country that are worth a study. Count what a cadastre draws, per commune, and
 # divide by a column of the grid. Towns below the floor are not counted, and not downloaded.
-gmaps_optimal_placement misc france pool --per ind --floor 2000
+gmaps_scan misc france pool --per ind --floor 2000
 ```
 
 From a checkout, the GUI on 127.0.0.1:52850: pick a category and a location side by side, `t` for
