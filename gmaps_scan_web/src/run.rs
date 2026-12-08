@@ -303,6 +303,17 @@ pub fn Pull(state: State) -> impl IntoView {
 							}}
 						}
 					})}
+				<div class="note" title="the keys this page and a run are billed on, by their last four">
+					{move || {
+						state
+							.on_file
+							.get()
+							.iter()
+							.map(|(n, k)| format!("{n} {k}"))
+							.collect::<Vec<_>>()
+							.join(" · ")
+					}}
+				</div>
 				{move || {
 					(!state.certain.get())
 						.then(|| {

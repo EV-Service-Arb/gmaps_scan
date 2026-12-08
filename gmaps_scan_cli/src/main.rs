@@ -148,6 +148,11 @@ fn main() -> Result<()> {
 			let studied = studied(&work.path().join("studies"))?;
 			let categories = categories(&of, &studied)?;
 			let (works, old): (gmaps_scan_web::Works, _) = (Arc::new(works), cfg.age.inventory);
+			let tail = |k: &str| format!("…{}", &k[k.len().saturating_sub(4)..]);
+			let on_file = vec![
+				("maps".to_owned(), tail(&key)),
+				("places".to_owned(), cfg.places_key.as_deref().map_or_else(|| "none".to_owned(), tail)),
+			];
 			let reach = Reach {
 				depth: cfg.depth,
 				precision: cfg.precision,
@@ -161,11 +166,24 @@ fn main() -> Result<()> {
 				works: works.clone(),
 				turn: Mutex::default(),
 			});
-			gmaps_scan_web::serve(SocketAddr::from(([127, 0, 0, 1], port)), site, key, categories, studied, works, buyer, certain, old, reach, open)
+			gmaps_scan_web::serve(
+				SocketAddr::from(([127, 0, 0, 1], port)),
+				site,
+				key,
+				on_file,
+				categories,
+				studied,
+				works,
+				buyer,
+				certain,
+				old,
+				reach,
+				open,
+			)
 		}
 		Cmd::Scan { setup, buy, out } => {
-			let setup: gmaps_scan_core::scan::Setup =
-				serde_json::from_slice(&std::fs::read(&setup).wrap_err_with(|| format!("reading {}", setup.display()))?).wrap_err_with(|| format!("{} is not a scan's setup", setup.display()))?;
+			let setup: gmaps_scan_core::scan::Setup = serde_json::from_slice(&std::fs::read(&setup).wrap_err_with(|| format!("reading {}", setup.display()))?)
+				.wrap_err_with(|| format!("{} is not a scan's setup", setup.display()))?;
 			let places = places::Places {
 				key: cfg.places_key,
 				dataforseo: cfg.dataforseo,

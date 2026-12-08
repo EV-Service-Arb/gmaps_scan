@@ -51,12 +51,13 @@ type Shared = Arc<RwLock<Pool>>;
 /// `site` is where `wasm-bindgen` put the client, as `pkg/`. `open` opens the page in the default
 /// browser, and the server and the pages on it then end together. `certain`: a run is not
 /// confirmed, and the panel may pull. `old`: how far back is old, and `reach` how far a run goes,
-/// until the page says otherwise.
+/// until the page says otherwise. `on_file`: each key a page or a run is billed on, by its last four.
 #[expect(clippy::too_many_arguments, reason = "the CLI's one call")]
 pub fn serve(
 	addr: SocketAddr,
 	site: PathBuf,
 	maps_key: String,
+	on_file: Vec<(String, String)>,
 	categories: Vec<(String, Category)>,
 	studied: Vec<Definition>,
 	works: Works,
@@ -95,6 +96,7 @@ pub fn serve(
 					"locations": p.locations.iter().map(|(l, a)| serde_json::json!({"label": l, "area": a})).collect::<Vec<_>>(),
 					"countries": Country::VARIANTS,
 					"certain": certain,
+					"on_file": on_file,
 					"old": old,
 					"reach": reach,
 				})
@@ -103,13 +105,7 @@ pub fn serve(
 		}
 	};
 	let (quoted, ran) = ((pool.clone(), buyer.clone(), ours.clone()), (pool.clone(), works.clone(), buyer, ours.clone()));
-	let (traded, bare_, made, looked, watched) = (
-		(pool.clone(), works.clone()),
-		(pool.clone(), works.clone()),
-		(pool.clone(), ours),
-		works.clone(),
-		pool,
-	);
+	let (traded, bare_, made, looked, watched) = ((pool.clone(), works.clone()), (pool.clone(), works.clone()), (pool.clone(), ours), works.clone(), pool);
 	let pages = open.then(Pages::default);
 	let mut api = Router::new()
 		.route("/studies.json", get(move || std::future::ready(axes())))
@@ -287,10 +283,7 @@ impl Pool {
 			.chain([(None, None)])
 			.collect();
 		for (c, category) in traded {
-			let def = Definition {
-				area: area.clone(),
-				category,
-			};
+			let def = Definition { area: area.clone(), category };
 			assert!(
 				self.studies.insert((c, label.clone()), (def, Slot::default(), Pulling::default())).is_none(),
 				"{label:?} is told apart from every other"
@@ -398,10 +391,7 @@ fn ours_only(ours: &[String; 2], headers: &HeaderMap) -> Result<(), (StatusCode,
 
 /// An area on its own: what it is addressed and checked by.
 fn bare(area: &Area) -> Definition {
-	Definition {
-		area: area.clone(),
-		category: None,
-	}
+	Definition { area: area.clone(), category: None }
 }
 
 /// What a tab calls an area: its slug and its cover.

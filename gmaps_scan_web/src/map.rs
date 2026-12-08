@@ -65,6 +65,8 @@ pub struct State {
 	pub confirm: RwSignal<Option<(At, Quote)>>,
 	/// The server was told a run needs no confirming, and that the panel may pull.
 	pub certain: RwSignal<bool>,
+	/// Each key a page or a run is billed on, by its last four.
+	pub on_file: RwSignal<Vec<(String, String)>>,
 	/// A run is under way.
 	pub running: RwSignal<bool>,
 	/// How far a run reaches; the server says where it starts.
@@ -131,6 +133,7 @@ impl State {
 			picker: RwSignal::new(None),
 			confirm: RwSignal::new(None),
 			certain: RwSignal::new(false),
+			on_file: RwSignal::new(Vec::new()),
 			running: RwSignal::new(false),
 			reach: RwSignal::new(None),
 			pulling: RwSignal::new(None),
@@ -840,6 +843,7 @@ mod imp {
 		locations: Vec<Location>,
 		countries: Vec<String>,
 		certain: bool,
+		on_file: Vec<(String, String)>,
 		old: String,
 		reach: gmaps_scan_core::Reach,
 	}
@@ -860,6 +864,7 @@ mod imp {
 		s.locations.set(served.locations.into_iter().map(|l| (l.label, l.area)).collect());
 		s.countries.set(served.countries);
 		s.certain.set(served.certain);
+		s.on_file.set(served.on_file);
 		s.older.set(served.old);
 		s.reach.set(Some(served.reach));
 		match crate::tabs::load_keys().await {

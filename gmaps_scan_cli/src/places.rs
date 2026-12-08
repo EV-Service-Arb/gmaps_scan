@@ -107,7 +107,10 @@ impl Places {
 		let text = res.body_mut().read_to_string().wrap_err_with(|| format!("reading DataForSEO's answer to {body}"))?;
 		ensure!(res.status().is_success(), "DataForSEO refused {body}: {} {text}", res.status());
 		let json: serde_json::Value = serde_json::from_str(&text).wrap_err_with(|| format!("DataForSEO answered {body} with non-JSON: {text}"))?;
-		ensure!(json["tasks"].as_array().is_some_and(|t| !t.is_empty()), "DataForSEO answered {body} with no task, billing nothing: asked again on the next run");
+		ensure!(
+			json["tasks"].as_array().is_some_and(|t| !t.is_empty()),
+			"DataForSEO answered {body} with no task, billing nothing: asked again on the next run"
+		);
 		for v in [&json, &json["tasks"][0]] {
 			ensure!(v["status_code"] == 20000, "DataForSEO refused {body}: {} {}", v["status_code"], v["status_message"]);
 		}
@@ -141,7 +144,12 @@ impl Places {
 			eprintln!("buying {} …", asks.len());
 			for ask in &asks {
 				// what was bought is answered, so asking it again would never end
-				ensure!(bought.insert((ask.url(), ask.body().to_owned())), "the scan asked again for {} {} once it was bought", ask.url(), ask.body());
+				ensure!(
+					bought.insert((ask.url(), ask.body().to_owned())),
+					"the scan asked again for {} {} once it was bought",
+					ask.url(),
+					ask.body()
+				);
 				let answer = self.fetch(ask).wrap_err("what the scan bought is kept, and a scan again buys the rest")?;
 				cache.keep(ask, &answer, SystemTime::now())?;
 			}
