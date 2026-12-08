@@ -70,6 +70,13 @@ impl ScanRead {
 		js(&self.0.quadrants(id, &terms, pressure.as_deref()))
 	}
 
+	/// Per term both ask, how far `other`'s orderings agree with these for `id`; refused, with why,
+	/// between setups whose points are not one another's.
+	#[wasm_bindgen(unchecked_return_type = "Agreement[]")]
+	pub fn agreement(&self, other: &ScanRead, id: &str) -> Result<JsValue, JsError> {
+		self.0.agreement(&other.0, id).map(|a| js(&a)).map_err(|e| JsError::new(&e.to_string()))
+	}
+
 	/// Per point, how many places `id` rose for `term` since `then`; refused, with why, between setups
 	/// whose points are not one another's.
 	#[wasm_bindgen(unchecked_return_type = "(number | null)[]")]

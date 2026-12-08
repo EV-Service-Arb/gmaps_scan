@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gmaps_scan::{Region, Work, scan, testing};
 use gmaps_scan_core::{
 	Area, Ask, Country, Sampling,
-	scan::{Incomparable, MASK, Rank, Read, Setup, Shape, Source, Target, Verdict},
+	scan::{Answer, Device, Incomparable, MASK, Rank, Read, Setup, Shape, Source, Target, Verdict},
 };
 use serde_json::json;
 
@@ -188,4 +188,74 @@ fn a_scans_answers_are_harvested() {
 	assert_eq!(from.len(), 16, "{from:?}");
 	assert!(from.iter().all(|r| matches!(r, Region::Node(..))));
 	assert!(e[0].shops.iter().any(|s| s.id == "rival"), "the details held describe the rival");
+}
+
+fn maps(depth: u8) -> Setup {
+	Setup {
+		source: Source::MapsPack {
+			zoom: 15,
+			device: Device::Mobile,
+			language: "fr".into(),
+		},
+		..setup(depth)
+	}
+}
+
+fn item(kind: &str, rank: u64, id: Option<&str>, title: &str) -> serde_json::Value {
+	json!({"type": kind, "rank_group": rank, "place_id": id, "cid": "4242", "title": title, "latitude": 45.75, "longitude": 4.84, "rating": {"value": 4.8, "votes_count": 312}, "category": "Plumber"})
+}
+
+/// A Maps pack scan asks one SERP per cell to its depth, centred on the point, and reads Maps' organic
+/// order from it, ads left out, each place as the SERP describes it: it asks no place's details.
+#[test]
+fn a_maps_pack_scan_reads_the_organic_pack_from_one_serp_per_cell() {
+	let (dir, held, s) = (Dir::new("scan_maps"), Answers::default(), maps(20));
+	let now = SystemTime::now();
+	let first = asks(&s, &work(&dir, &held, now));
+	assert_eq!(first.len(), 16);
+	assert_eq!(s.searches().at_most, 16, "one SERP is the whole depth");
+	let p0 = s.points()[0].at;
+	let body: serde_json::Value = serde_json::from_str(first[0].body()).unwrap();
+	assert_eq!(body[0]["location_coordinate"], format!("{},{},15z", p0[0], p0[1]));
+	assert_eq!((&body[0]["device"], &body[0]["depth"], &body[0]["language_code"]), (&json!("mobile"), &json!(20), &json!("fr")));
+	let serp = json!({"status_code": 20000, "tasks": [{"status_code": 20000, "result": [{"items": [
+		item("maps_search", 2, Some("me"), "Plomberie Moi"),
+		item("maps_paid_item", 1, Some("ad"), "An ad"),
+		item("maps_search", 1, None, "No place id"),
+		item("maps_search", 3, Some("rival"), "Rival"),
+	]}]}]});
+	for a in &first {
+		assert!(matches!(a, Ask::Serp { .. }), "{a:?}");
+		held.answer(a, serp.clone(), now);
+	}
+	assert_eq!(asks(&s, &work(&dir, &held, now)), [], "nothing lacking: the SERP describes its places");
+	let read = scan::read(&s, &work(&dir, &held, now)).unwrap();
+	assert_eq!(read.rank("me", 0, 0), Some(Rank::At(2)));
+	assert_eq!(read.rank("ad", 0, 0), Some(Rank::Past), "an ad is no place in the pack");
+	assert_eq!(read.cells[0][0].as_ref().unwrap().ids, ["cid:4242", "me", "rival"]);
+	let me = read.places.iter().find(|p| p.id == "me").unwrap();
+	assert_eq!((me.name.as_str(), me.rating, me.reviews), ("Plomberie Moi", Some(4.8), 312));
+}
+
+/// Two scans of one grid agree as Spearman's ρ over the points both answered; scans of different grids
+/// are not compared.
+#[test]
+fn two_sources_agree_as_spearman_over_the_points_both_answered() {
+	let read = |s: Setup, ranks: &[usize]| {
+		let mut cells = vec![vec![None; 9]; 2];
+		for (p, r) in ranks.iter().enumerate() {
+			let mut ids: Vec<String> = (1..*r).map(|i| format!("x{i}")).collect();
+			ids.push("me".into());
+			cells[0][p] = Some(Answer { ids, fetched_s: 1_800_000_000 });
+		}
+		Read { setup: s, cells, places: Vec::new() }
+	};
+	let places = read(setup(20), &[1, 2, 3, 4, 5]);
+	let a = places.agreement(&read(maps(20), &[2, 4, 6, 8, 10]), "me").unwrap();
+	assert_eq!((a[0].rho, a[0].points), (Some(1.), 5), "the same order is ρ 1 whatever the ranks");
+	assert_eq!((&a[1].term, a[1].rho, a[1].points), (&"fuite d'eau".to_owned(), None, 0), "nothing answered: no ρ");
+	assert_eq!(places.agreement(&read(maps(20), &[5, 4, 3, 2, 1]), "me").unwrap()[0].rho, Some(-1.));
+	let wider = Setup { spacing_m: 900, ..maps(20) };
+	assert_eq!(places.agreement(&read(wider, &[1]), "me"), Err(Incomparable::Grid));
+	assert!(Setup { source: Source::MapsPack { zoom: 25, device: Device::Desktop, language: "fr".into() }, ..setup(20) }.check().is_err());
 }

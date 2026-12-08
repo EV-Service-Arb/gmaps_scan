@@ -20,6 +20,8 @@ pub const MAX_PRECISION: i8 = 2;
 
 /// Of [`Ask::Details`]: a place's resource, its id after it.
 pub const PLACE: &str = "https://places.googleapis.com/v1/places/";
+/// Of [`Ask::Serp`]: DataForSEO's live Google Maps SERP, one task a request.
+pub const MAPS_SERP: &str = "https://api.dataforseo.com/v3/serp/google/maps/live/advanced";
 
 /// How far a pull goes: how many pages of 20 each sweep search goes down, and its lattice's step
 /// × 2^-precision. A pull's, never a definition's: the same study is pulled at any reach.
@@ -77,34 +79,41 @@ pub enum Ask {
 	},
 	/// A place's details: a GET of [`PLACE`] and its id.
 	Details { id: String, mask: String },
+	/// [`MAPS_SERP`], POSTed: the Maps pack's own ordering, each item described.
+	Serp {
+		/// Sent verbatim: it is the key.
+		body: String,
+	},
 }
 impl Ask {
 	pub fn url(&self) -> String {
 		match self {
 			Self::Search { .. } => SEARCH_TEXT.to_owned(),
 			Self::Details { id, .. } => format!("{PLACE}{id}"),
+			Self::Serp { .. } => MAPS_SERP.to_owned(),
 		}
 	}
 
 	/// What is sent: a search's body; nothing for a GET.
 	pub fn body(&self) -> &str {
 		match self {
-			Self::Search { body, .. } => body,
+			Self::Search { body, .. } | Self::Serp { body } => body,
 			Self::Details { .. } => "",
 		}
 	}
 
-	/// `X-Goog-FieldMask`.
+	/// `X-Goog-FieldMask`; none for a SERP.
 	pub fn mask(&self) -> &str {
 		match self {
 			Self::Search { mask, .. } | Self::Details { mask, .. } => mask,
+			Self::Serp { .. } => "",
 		}
 	}
 
 	pub fn node(&self) -> Option<Node> {
 		match self {
 			Self::Search { node, .. } => *node,
-			Self::Details { .. } => None,
+			Self::Details { .. } | Self::Serp { .. } => None,
 		}
 	}
 }

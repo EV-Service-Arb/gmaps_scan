@@ -155,6 +155,7 @@ fn main() -> Result<()> {
 			reach.check().wrap_err("settings' depth and precision")?;
 			let buyer = Arc::new(places::Places {
 				key: cfg.places_key,
+				dataforseo: cfg.dataforseo,
 				cache: cfg.queries_cache,
 				resume: work.path().join("resume"),
 				works: works.clone(),
@@ -167,6 +168,7 @@ fn main() -> Result<()> {
 				serde_json::from_slice(&std::fs::read(&setup).wrap_err_with(|| format!("reading {}", setup.display()))?).wrap_err_with(|| format!("{} is not a scan's setup", setup.display()))?;
 			let places = places::Places {
 				key: cfg.places_key,
+				dataforseo: cfg.dataforseo,
 				cache: cfg.queries_cache,
 				resume: work.path().join("resume"),
 				works: Arc::new(works),

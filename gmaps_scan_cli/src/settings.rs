@@ -22,6 +22,8 @@ pub struct AppConfig {
 	pub maps_key: Option<String>,
 	/// A Places API key, which buys what a study run in the GUI lacks.
 	pub places_key: Option<String>,
+	/// DataForSEO's API login and password ("login:password"), which buy a Maps pack scan's SERPs.
+	pub dataforseo: Option<String>,
 	/// Pages of 20 each search of a run goes down, 1 or 2, until the GUI says otherwise; none: every page.
 	pub depth: Option<u8>,
 	/// A run's lattice step × 2^-precision, -2 to 2, until the GUI says otherwise.

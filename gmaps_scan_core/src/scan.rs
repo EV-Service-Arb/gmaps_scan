@@ -23,8 +23,10 @@ use crate::{
 	definition::{ensure, sha256},
 };
 
-/// What Places hands back per page of a text search.
+/// What Places hands back per page of a text search; the step of every depth.
 pub const PAGE: u8 = 20;
+/// Of a [`Source::MapsPack`] depth: DataForSEO bills a SERP per 100 places.
+pub const MAX_SERP_DEPTH: u8 = 100;
 /// Of [`Shape::Square`]'s side.
 pub const MAX_SIDE: u8 = 15;
 /// Of [`Shape::Rings`]: 1 + 3k(k + 1) points, 169 at 7.
@@ -95,11 +97,22 @@ impl Setup {
 		ensure(self.off.windows(2).all(|w| w[0] < w[1]), "the points off are not ascending, each once".to_owned())?;
 		ensure(self.off.last().is_none_or(|&i| usize::from(i) < n), format!("a point off is past the grid's {n}"))?;
 		ensure(self.off.len() < n, "every point is off".to_owned())?;
-		match self.source {
+		match &self.source {
 			Source::Places => ensure(
 				self.depth.is_multiple_of(PAGE) && (1..=3).contains(&self.depth.div_euclid(PAGE)),
 				format!("Places reads pages of {PAGE}, at most 3: a depth of {} is not one", self.depth),
 			),
+			Source::MapsPack { zoom, language, .. } => {
+				ensure((3..=21).contains(zoom), format!("a zoom of {zoom} is not 3 to 21"))?;
+				ensure(
+					language.len() == 2 && language.bytes().all(|b| b.is_ascii_lowercase()),
+					format!("{language:?} is not a language's two-letter code"),
+				)?;
+				ensure(
+					self.depth.is_multiple_of(PAGE) && (PAGE..=MAX_SERP_DEPTH).contains(&self.depth),
+					format!("the Maps pack is read by {PAGE} to {MAX_SERP_DEPTH}: a depth of {} is not one", self.depth),
+				)
+			}
 		}
 	}
 
@@ -151,31 +164,54 @@ impl Setup {
 		(0..self.n()).filter(|i| self.off.binary_search(&u16::try_from(*i).expect("a grid is under 65 536 points")).is_err())
 	}
 
-	/// The searches a run asks: its first pages are certain, a page past them only once one says it is behind.
+	/// The searches a run asks: its first pages are certain, a page past them only once one says it is
+	/// behind. A SERP is one request to its depth.
 	pub fn searches(&self) -> crate::Searches {
 		let first = self.on().count() * self.terms.len();
 		crate::Searches {
 			first,
 			expected: None,
-			at_most: first * usize::from(self.depth.div_euclid(PAGE)),
+			at_most: match self.source {
+				Source::Places => first * usize::from(self.depth.div_euclid(PAGE)),
+				Source::MapsPack { .. } => first,
+			},
 		}
 	}
 
-	/// The first page of `term` asked from `at`, biased over the area a point stands for, as a circle.
+	/// What `term` from `at` asks first: Places' first page, biased over the area a point stands for, as
+	/// a circle; or the SERP to the depth, Maps centred on the point.
 	pub fn body(&self, term: &str, at: [f64; 2]) -> serde_json::Value {
-		let radius = f64::from(self.spacing_m) / std::f64::consts::PI.sqrt();
-		serde_json::json!({
-			"textQuery": term,
-			"pageSize": PAGE,
-			"locationBias": {"circle": {"center": {"latitude": at[0], "longitude": at[1]}, "radius": (radius * 10.).round() / 10.}},
-		})
+		match &self.source {
+			Source::Places => {
+				let radius = f64::from(self.spacing_m) / std::f64::consts::PI.sqrt();
+				serde_json::json!({
+					"textQuery": term,
+					"pageSize": PAGE,
+					"locationBias": {"circle": {"center": {"latitude": at[0], "longitude": at[1]}, "radius": (radius * 10.).round() / 10.}},
+				})
+			}
+			Source::MapsPack { zoom, device, language } => serde_json::json!([{
+				"keyword": term,
+				"location_coordinate": format!("{},{},{zoom}z", at[0], at[1]),
+				"language_code": language,
+				"device": device,
+				"depth": self.depth,
+			}]),
+		}
 	}
 
 	/// Why two setups' points are not one another's, if they are not.
 	pub fn comparable(&self, then: &Self) -> Result<(), Incomparable> {
 		if self.source != then.source {
 			Err(Incomparable::Source)
-		} else if (self.shape, self.spacing_m, self.center) != (then.shape, then.spacing_m, then.center) {
+		} else {
+			self.same_points(then)
+		}
+	}
+
+	/// Why two setups' points, read to one depth, are not one another's whatever their sources.
+	fn same_points(&self, then: &Self) -> Result<(), Incomparable> {
+		if (self.shape, self.spacing_m, self.center) != (then.shape, then.spacing_m, then.center) {
 			Err(Incomparable::Grid)
 		} else if self.depth != then.depth {
 			Err(Incomparable::Depth)
@@ -206,14 +242,30 @@ pub enum Shape {
 }
 
 /// Where the orderings come from. Every scan names its own, and no two of different sources are read
-/// as one.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+/// as one: [`Read::agreement`] measures how far they agree.
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[schemars(rename = "ScanSource")]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Source {
 	/// Places Text Search with a `locationBias` circle at the point: the Places API's ordering, which
 	/// correlates with the local pack a customer sees in Maps and is not it.
 	Places,
+	/// DataForSEO's Google Maps SERP centred on the point: Maps' own ordering at `zoom` on `device`,
+	/// ads left out.
+	MapsPack {
+		zoom: u8,
+		device: Device,
+		/// ISO 639-1, as the terms are written.
+		language: String,
+	},
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[schemars(rename = "ScanDevice")]
+#[serde(rename_all = "lowercase")]
+pub enum Device {
+	Desktop,
+	Mobile,
 }
 
 /// A point of the grid.
@@ -378,6 +430,32 @@ impl Read {
 		Ok((0..self.setup.n()).map(|p| Some(place(then, p)? - place(self, p)?)).collect())
 	}
 
+	/// How far `other`'s orderings agree with these for `id`, per term both ask: Spearman's ρ over the
+	/// points both answered, a miss counted as depth + 1; none under 3 points or where either never
+	/// varies. Meant for two sources' scans of one grid.
+	pub fn agreement(&self, other: &Self, id: &str) -> Result<Vec<Agreement>, Incomparable> {
+		self.setup.same_points(&other.setup)?;
+		let past = |r: Rank| match r {
+			Rank::At(r) => f64::from(r),
+			Rank::Past => f64::from(self.setup.depth) + 1.,
+		};
+		Ok(self
+			.setup
+			.terms
+			.iter()
+			.enumerate()
+			.filter_map(|(t, term)| {
+				let o = other.term(term)?;
+				let (a, b): (Vec<f64>, Vec<f64>) = (0..self.setup.n()).filter_map(|p| Some((past(self.rank(id, t, p)?), past(other.rank(id, o, p)?)))).unzip();
+				Some(Agreement {
+					term: term.clone(),
+					points: a.len(),
+					rho: (a.len() >= 3).then(|| pearson(&ranked(&a), &ranked(&b))).flatten(),
+				})
+			})
+			.collect())
+	}
+
 	/// A term's index, by its text.
 	pub fn term(&self, text: &str) -> Option<usize> {
 		self.setup.terms.iter().position(|t| t == text)
@@ -387,6 +465,41 @@ impl Read {
 	pub fn by_id(&self) -> HashMap<&str, &Place> {
 		self.places.iter().map(|p| (p.id.as_str(), p)).collect()
 	}
+}
+
+/// Two scans' agreement on one term.
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Agreement {
+	pub term: String,
+	pub rho: Option<f64>,
+	/// Answered in both.
+	pub points: usize,
+}
+
+/// Each value's rank among `v`, 1 the least, a tie the mean of the ranks it spans.
+fn ranked(v: &[f64]) -> Vec<f64> {
+	let mut order: Vec<usize> = (0..v.len()).collect();
+	order.sort_by(|&a, &b| v[a].total_cmp(&v[b]));
+	let mut out = vec![0.; v.len()];
+	let mut i = 0;
+	while i < order.len() {
+		let j = (i..order.len()).take_while(|&j| v[order[j]] == v[order[i]]).last().expect("i itself");
+		for &k in &order[i..=j] {
+			out[k] = (i + j) as f64 / 2. + 1.;
+		}
+		i = j + 1;
+	}
+	out
+}
+
+/// None where either never varies.
+fn pearson(a: &[f64], b: &[f64]) -> Option<f64> {
+	let n = a.len() as f64;
+	let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+	let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+	let (va, vb): (f64, f64) = (a.iter().map(|x| (x - ma).powi(2)).sum(), b.iter().map(|y| (y - mb).powi(2)).sum());
+	(va > 0. && vb > 0.).then(|| cov / (va * vb).sqrt())
 }
 
 /// One business's figures over some cells (the module's doc).

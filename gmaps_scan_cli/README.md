@@ -1,7 +1,8 @@
 The binary `gmaps_scan`: the GUI, a rank scan, refit and cross-validate the ranking model,
 reconnoitre a country. Its [`Held`](gmaps_scan::Held) is the queries cache (settings'
 `queries_cache`, a sqlite file): every Places answer bought, as of when it was fetched. A study run in
-the GUI, or a scan run with `--buy`, is bought of Google Places (settings' `places_key`) into it;
+the GUI, or a scan run with `--buy`, is bought of Google Places (settings' `places_key`), a Maps pack
+scan's SERPs of DataForSEO (settings' `dataforseo`), into it;
 nothing else buys.
 
 ```sh

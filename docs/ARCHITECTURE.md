@@ -199,7 +199,10 @@ of ours ranks every rival on it too. The figures — ARP, ATRP, SoLV, found in �
 **The source is an enum, and every scan names its own.** `Places` asks Text Search from the point,
 biased over the area the point stands for: ids only, the probe's mask, so a fit harvests a scan's
 answers as it does the probe's. Its ordering is the Places API's, not the local pack (What a map like
-this cannot know). Scans of two sources are never read as one.
+this cannot know). `MapsPack` asks DataForSEO's Google Maps SERP centred on the point, at a zoom and
+device: Maps' own organic order, ads left out, one request to the depth, each place described in it,
+so it asks no details. Scans of two sources are never read as one; `Read::agreement` measures how far
+they agree on one grid (Spearman's ρ per term).
 
 **A scan is a pull.** It reads only what was answered since it began (`Work::since`), so it asks every
 search again and its host keeps the answer as a new version; a run that stops resumes from the same

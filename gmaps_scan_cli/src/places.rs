@@ -15,7 +15,7 @@ use std::{
 use eyre::{Result, WrapErr, bail, ensure, eyre};
 use gmaps_scan::scan;
 use gmaps_scan_core::{
-	Ask, Definition, Reach,
+	Ask, Definition, MAPS_SERP, Reach,
 	scan::{Read, Setup},
 };
 use gmaps_scan_sources::work::Kind;
@@ -26,6 +26,8 @@ use crate::cache::Cache;
 pub struct Places {
 	/// `None`: the settings name none.
 	pub key: Option<String>,
+	/// DataForSEO's "login:password"; `None`: the settings name none.
+	pub dataforseo: Option<String>,
 	/// The queries cache.
 	pub cache: PathBuf,
 	/// Where a pull that asks everything again notes when it began, until one ends whole.
@@ -38,6 +40,9 @@ pub struct Places {
 impl Places {
 	/// An answer that is a refusal is an error, and never kept: it would answer for its request.
 	fn fetch(&self, ask: &Ask) -> Result<String> {
+		if let Ask::Serp { body } = ask {
+			return self.serp(body);
+		}
 		let key = self
 			.key
 			.as_deref()
@@ -63,6 +68,7 @@ impl Places {
 				.header("x-goog-fieldmask", ask.mask())
 				.send(body),
 			Ask::Details { .. } => agent.get(&url).header("x-goog-api-key", key).header("x-goog-fieldmask", ask.mask()).call(),
+			Ask::Serp { .. } => unreachable!("asked of DataForSEO above"),
 		}
 		.wrap_err_with(|| what.clone())?;
 		let text = res.body_mut().read_to_string().wrap_err_with(|| format!("reading Places' answer to {what}"))?;
@@ -70,6 +76,39 @@ impl Places {
 		let json: serde_json::Value = serde_json::from_str(&text).wrap_err_with(|| format!("Places answered {what} with non-JSON: {text}"))?;
 		if let Some(e) = json.get("error") {
 			bail!("Places refused {what}: {e}");
+		}
+		Ok(text)
+	}
+
+	/// A Maps SERP of DataForSEO's; a refusal, of the request or of its one task, is an error.
+	fn serp(&self, body: &str) -> Result<String> {
+		let login = self
+			.dataforseo
+			.as_deref()
+			.ok_or_else(|| eyre!("a Maps pack scan is bought of DataForSEO, and settings carry no `dataforseo`"))?;
+		#[cfg(debug_assertions)]
+		let url = match std::env::var("GOP_SERP_STUB") {
+			Ok(origin) => MAPS_SERP.replace("https://api.dataforseo.com", &origin),
+			Err(_) => MAPS_SERP.to_owned(), // unset: DataForSEO itself
+		};
+		#[cfg(not(debug_assertions))]
+		let url = MAPS_SERP.to_owned();
+		let agent: ureq::Agent = ureq::Agent::config_builder()
+			.http_status_as_error(false)
+			.timeout_global(Some(Duration::from_secs(120)))
+			.build()
+			.into();
+		let mut res = agent
+			.post(&url)
+			.header("content-type", "application/json")
+			.header("authorization", &format!("Basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, login)))
+			.send(body)
+			.wrap_err_with(|| format!("{url} {body}"))?;
+		let text = res.body_mut().read_to_string().wrap_err_with(|| format!("reading DataForSEO's answer to {body}"))?;
+		ensure!(res.status().is_success(), "DataForSEO refused {body}: {} {text}", res.status());
+		let json: serde_json::Value = serde_json::from_str(&text).wrap_err_with(|| format!("DataForSEO answered {body} with non-JSON: {text}"))?;
+		for v in [&json, &json["tasks"][0]] {
+			ensure!(v["status_code"] == 20000, "DataForSEO refused {body}: {} {}", v["status_code"], v["status_message"]);
 		}
 		Ok(text)
 	}
@@ -92,7 +131,7 @@ impl Places {
 			if !buy {
 				let details = asks.iter().filter(|a| matches!(a, Ask::Details { .. })).count();
 				eprintln!(
-					"lacking: {} searches this round (at most {} in all), {details} places' details; --buy buys them",
+					"lacking: {} searches or SERPs this round (at most {} in all), {details} places' details; --buy buys them",
 					asks.len() - details,
 					setup.searches().at_most
 				);

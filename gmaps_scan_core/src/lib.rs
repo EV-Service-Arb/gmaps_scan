@@ -11,7 +11,7 @@ pub mod rank;
 pub mod scan;
 
 pub use definition::{
-	Additional, Area, Ask, Category, Column, Country, Cover, Definition, Demand, Excluded, Gcid, Invalid, Keyword, LatLng, Layer, MAX_DEPTH, MAX_PRECISION, Node, PLACE, Reach, SEARCH_TEXT,
+	Additional, Area, Ask, Category, Column, Country, Cover, Definition, Demand, Excluded, Gcid, Invalid, Keyword, LatLng, Layer, MAPS_SERP, MAX_DEPTH, MAX_PRECISION, Node, PLACE, Reach, SEARCH_TEXT,
 	Sampling, Searches, keywords, trade_keyword, weighed,
 };
 pub use expr::Expr;
