@@ -281,7 +281,7 @@ pub struct Read {
 
 /// One business's figures over some cells (the module's doc).
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, JsonSchema, PartialEq, Serialize)]
 pub struct Figures {
 	pub found: usize,
 	/// |P|: the cells answered.
