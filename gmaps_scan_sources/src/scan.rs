@@ -35,17 +35,22 @@ pub fn asks(setup: &Setup, work: &Work) -> Result<Vec<Ask>> {
 /// What `setup` holds: each search whole since the scan began, and the details held of the places they name.
 pub fn read(setup: &Setup, work: &Work) -> Result<Read> {
 	let (cells, _) = walk(setup, work)?;
-	let mut places = Vec::new();
-	for id in named(setup, &cells) {
-		if let Some((answer, _)) = work.answer(&Ask::details(id))? {
-			places.push(place(&answer).wrap_err_with(|| format!("the details held of {id}"))?);
-		}
-	}
 	Ok(Read {
 		setup: setup.clone(),
+		places: places(setup, &cells, work)?,
 		cells,
-		places,
 	})
+}
+
+/// The details held of every place `cells` name: a scan's cells as its host kept them, whenever.
+pub fn places(setup: &Setup, cells: &Cells, work: &Work) -> Result<Vec<Place>> {
+	let mut out = Vec::new();
+	for id in named(setup, cells) {
+		if let Some((answer, _)) = work.answer(&Ask::details(id))? {
+			out.push(place(&answer).wrap_err_with(|| format!("the details held of {id}"))?);
+		}
+	}
+	Ok(out)
 }
 
 /// Per term, per point, its answer when whole since the scan began; and the next page of every search

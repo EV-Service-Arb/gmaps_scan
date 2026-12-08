@@ -16,7 +16,10 @@ use wasm_bindgen::prelude::*;
 
 use crate::scene::Scene;
 
+mod scan;
 mod scene;
+
+pub use scan::{ScanRead, ScanSetup};
 
 /// Full, partial and no reuse. No blue: that is the pressure field's.
 const REUSE: [&str; 3] = ["#3fb950", "#d29922", "#9aa0a6"];

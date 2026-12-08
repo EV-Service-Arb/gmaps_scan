@@ -235,6 +235,7 @@ pub enum Incomparable {
 }
 
 /// Where a business is in one ordering.
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum Rank {
 	At(u8),
@@ -279,6 +280,7 @@ pub struct Read {
 }
 
 /// One business's figures over some cells (the module's doc).
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Figures {
 	pub found: usize,
@@ -290,6 +292,7 @@ pub struct Figures {
 	pub solv: Option<f64>,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum Corner {
 	NorthWest,
@@ -299,6 +302,7 @@ pub enum Corner {
 }
 
 /// What a quadrant's ATRP says against its pressure, by the judgment constants above.
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, strum::Display)]
 pub enum Verdict {
 	#[strum(serialize = "held")]
@@ -316,6 +320,7 @@ pub enum Verdict {
 	WithinReach,
 }
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Quadrant {
 	pub corner: Corner,

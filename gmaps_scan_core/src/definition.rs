@@ -46,6 +46,7 @@ impl Reach {
 }
 
 /// The searches a pull at a [`Reach`] buys.
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 pub struct Searches {
 	/// This round's, which are certain: whether a page or a quadrant is behind one is known once it is answered.
