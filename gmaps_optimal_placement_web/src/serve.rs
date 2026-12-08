@@ -23,7 +23,7 @@ use axum::{
 use eyre::{Result, WrapErr};
 use futures_util::{Stream, stream};
 use gmaps_optimal_placement::Work;
-use gmaps_optimal_placement_core::{Area, Category, Country, Definition, Reach, Target};
+use gmaps_optimal_placement_core::{Area, Category, Country, Definition, Notice, Payload, Reach, Target};
 use leptos::prelude::*;
 use strum::VariantArray;
 use tokio::{
@@ -152,16 +152,30 @@ pub fn serve(
 						pulling.send_replace(Some(Progress::default()));
 						let ran = buyer.run(&def, order, &mut |t| pulling.send_modify(|p| p.as_mut().expect("set before the run").hear(t)));
 						pulling.send_replace(None);
-						ran?;
-						let payload = build(&def, &works)?;
+						// a run that failed kept what it bought before it did, so the map is of that either way
+						let (built, failed) = match (ran, gmaps_optimal_placement::load(&def).and_then(|s| s.build(&works()?))) {
+							(Ok(()), built) => (built?, None),
+							(Err(e), Ok(built)) => (built, Some(e)),
+							(Err(e), Err(b)) => return Err(e.wrap_err(format!("and building what it bought: {b:#}"))),
+						};
 						// any other may share a tile with it; one locked is being built or run
 						for (_, other, _) in pool.read().expect("no writer panics").studies.values() {
 							if let Ok(mut other) = other.try_lock() {
 								*other = None;
 							}
 						}
-						*slot = Some(payload.clone());
-						Ok(payload)
+						let kept: axum::body::Bytes = serde_json::to_vec(&built)?.into();
+						*slot = Some(kept.clone());
+						let Some(e) = failed else { return Ok(kept) };
+						eprintln!("running {}: {e:?}", def.name());
+						let notice = Notice {
+							text: match &built.notice {
+								Some(n) => format!("{e:#} — {}", n.text),
+								None => format!("{e:#}"),
+							},
+							missing: built.notice.as_ref().and_then(|n| n.missing),
+						};
+						Ok(serde_json::to_vec(&Payload { notice: Some(notice), ..built })?.into())
 					})
 					.await?;
 					Ok::<_, (StatusCode, String)>(json(payload))
@@ -277,7 +291,7 @@ pub fn serve(
 	let rt = tokio::runtime::Runtime::new().wrap_err("starting the server runtime")?;
 	let ended = rt.block_on(async move {
 		let listener = tokio::net::TcpListener::bind(&addr).await.wrap_err_with(|| format!("binding {addr}"))?;
-		let url = format!("http://{}", listener.local_addr()?);
+		let url = format!("http://localhost:{}", listener.local_addr()?.port()); // a referrer-restricted Maps key names localhost, never 127.0.0.1
 		eprintln!("{n_categories} categories over {n_locations} locations are at {url}");
 		let served = async { axum::serve(listener, app.into_make_service()).await.wrap_err("serving") };
 		match pages {

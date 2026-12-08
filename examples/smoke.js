@@ -25,12 +25,15 @@ const PORT = 9333;
 
 /// Every search asked of the Places played here, by its body.
 const asked = [];
+/// How many searches the Places played here answers before it says the day's quota is spent.
+let refuseAfter = Infinity;
 http.createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
   const answer = (status, v) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(v)); };
   if (req.method + " " + req.url !== "POST /v1/places:searchText") return answer(404, { error: { message: "no such route" } });
   if (req.headers["x-goog-api-key"] !== "smoke") return answer(403, { error: { message: "no such key" } });
+  if (asked.length >= refuseAfter) return answer(429, { error: { code: 429, message: "Quota exceeded for quota metric 'SearchTextRequest'", status: "RESOURCE_EXHAUSTED" } });
   asked.push(JSON.parse(body));
   await sleep(150); // a pull is seen as it goes
   return answer(200, { places: [{ id: "smoke", displayName: { text: "Plomberie de la fumée" }, location: { latitude: AT.lat, longitude: AT.lng }, rating: 4.5, userRatingCount: 10 }] });
@@ -144,6 +147,11 @@ async function main() {
   assert.equal(await evaluate("document.querySelector('#pull button').disabled"), !CERTAIN, "the panel spends only where the server was told it may");
   if (CERTAIN) {
     const pull = "document.querySelector('#pull button.pull')";
+    refuseAfter = 12;
+    await evaluate(pull + ".click()");
+    await until("/RESOURCE_EXHAUSTED/.test(document.querySelector('#banner')?.innerText ?? '') && !!" + pull + " && !" + pull + ".classList.contains('busy') && document.querySelectorAll('#map [role=button]').length > 0", "a pull refused midway, and the map of what it bought before it", 120);
+    assert.equal(asked.length, 12, "a refusal ends the pull");
+    refuseAfter = Infinity;
     await evaluate(pull + ".click()");
     await until(pull + ".classList.contains('busy') && !!" + pull + ".querySelector('.spin') && /[1-9]\\d*\\/\\d+ searches/.test(" + pull + ".innerText)", "the pull's progress on the button pressed", 40);
     await sleep(300);

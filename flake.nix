@@ -148,7 +148,7 @@
           text = ''
             cat <<'EOF'
             nix run .#dev -- [-c <category>] [-o | --open] [--spend-real-quota-i-am-human]
-                                            the GUI on 127.0.0.1:${toString SA_PORTS}: every area the work dir's
+                                            the GUI on localhost:${toString SA_PORTS}: every area the work dir's
                                             studies are over, under every category they carry, or on its own;
                                             category and location are picked side by side, `t` opens another
                                             as a tab over the same map. What is not held is named; Run buys it of
