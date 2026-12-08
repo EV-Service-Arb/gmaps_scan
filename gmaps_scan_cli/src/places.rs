@@ -72,6 +72,9 @@ impl Places {
 		}
 		.wrap_err_with(|| what.clone())?;
 		let text = res.body_mut().read_to_string().wrap_err_with(|| format!("reading Places' answer to {what}"))?;
+		if res.status() == 429 {
+			bail!(spent(&text).ok_or_else(|| eyre!("Places refused {what}: 429 {text}"))?);
+		}
 		ensure!(res.status().is_success(), "Places refused {what}: {} {text}", res.status());
 		let json: serde_json::Value = serde_json::from_str(&text).wrap_err_with(|| format!("Places answered {what} with non-JSON: {text}"))?;
 		if let Some(e) = json.get("error") {
@@ -219,5 +222,29 @@ impl Buyer for Places {
 				});
 			}
 		}
+	}
+}
+
+/// Google's quota refusal, said as what was spent and where it is raised; `None`: not one.
+fn spent(text: &str) -> Option<String> {
+	let json: serde_json::Value = serde_json::from_str(text).ok()?; // not JSON: no quota of Google's to name, and the raw refusal is said
+	let m = json["error"]["details"]
+		.as_array()?
+		.iter()
+		.find(|d| d["@type"] == "type.googleapis.com/google.rpc.ErrorInfo")?
+		.get("metadata")?;
+	let (limit, value, project) = (m["quota_limit"].as_str()?, m["quota_limit_value"].as_str()?, m["consumer"].as_str()?.strip_prefix("projects/")?);
+	let reset = if limit.contains("PerDay") { ", which resets at midnight Pacific time" } else { "" };
+	Some(format!(
+		"Google Places' quota is spent: this key's project is allowed {value} by {limit}{reset}. Raise it at https://console.cloud.google.com/apis/api/places.googleapis.com/quotas?project={project}"
+	))
+}
+
+#[cfg(test)]
+mod tests {
+	#[test]
+	fn a_spent_daily_quota_is_said_plainly() {
+		let body = r#"{"error":{"code":429,"message":"Quota exceeded for quota metric 'SearchTextRequest' and limit 'SearchTextRequest per day' of service 'places.googleapis.com' for consumer 'project_number:457304112528'.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","domain":"googleapis.com","metadata":{"consumer":"projects/457304112528","quota_limit":"SearchTextRequestPerDayPerProject","window_start_time":"1796716800","quota_unit":"1/d/{project}","quota_metric":"places.googleapis.com/SearchTextRequest","service":"places.googleapis.com","quota_limit_value":"3","quota_location":"global"}},{"@type":"type.googleapis.com/google.rpc.Help","links":[{"description":"Request a higher quota limit.","url":"https://cloud.google.com/docs/quotas/help/request_increase"}]}]}}"#;
+		insta::assert_snapshot!(super::spent(body).unwrap(), @"Google Places' quota is spent: this key's project is allowed 3 by SearchTextRequestPerDayPerProject, which resets at midnight Pacific time. Raise it at https://console.cloud.google.com/apis/api/places.googleapis.com/quotas?project=457304112528");
 	}
 }

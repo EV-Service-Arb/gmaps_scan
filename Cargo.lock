@@ -2234,6 +2234,7 @@ dependencies = [
  "gmaps_scan_sources",
  "gmaps_scan_web",
  "indexmap",
+ "insta",
  "rusqlite",
  "schemars",
  "serde",
