@@ -83,7 +83,7 @@ impl Places {
 		let mut bought = HashSet::new();
 		//LOOP: a repeated ask errors, so it ends once the scan asks for nothing
 		loop {
-			let asks = scan::asks(setup, &(self.works)()?.since(since))?;
+			let asks: Vec<Ask> = scan::asks(setup, &(self.works)()?.since(since))?.into_iter().map(|l| l.ask).collect();
 			if asks.is_empty() {
 				let at = self.resume.join(&id);
 				std::fs::remove_file(&at).wrap_err_with(|| format!("removing {}", at.display()))?;

@@ -21,15 +21,23 @@ use crate::{
 };
 
 /// What a run of `setup` buys next.
-pub fn asks(setup: &Setup, work: &Work) -> Result<Vec<Ask>> {
+pub fn asks(setup: &Setup, work: &Work) -> Result<Vec<Lacking>> {
 	let (cells, mut lacking) = walk(setup, work)?;
 	for id in named(setup, &cells) {
 		let ask = Ask::details(id);
 		if work.answer(&ask)?.is_none() {
-			lacking.push(ask);
+			lacking.push(Lacking { ask, cell: None });
 		}
 	}
 	Ok(lacking)
+}
+
+/// One request a scan lacks, and the cell it answers: none for a place's details.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lacking {
+	pub ask: Ask,
+	/// (term, point), by [`Setup::terms`] and [`Setup::points`]' index.
+	pub cell: Option<(usize, usize)>,
 }
 
 /// What `setup` holds: each search whole since the scan began, and the details held of the places they name.
@@ -55,7 +63,7 @@ pub fn places(setup: &Setup, cells: &Cells, work: &Work) -> Result<Vec<Place>> {
 
 /// Per term, per point, its answer when whole since the scan began; and the next page of every search
 /// that is not.
-fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Ask>)> {
+fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>)> {
 	setup.check()?;
 	let (points, pages) = (setup.points(), usize::from(setup.depth.div_euclid(PAGE)));
 	let mut lacking = Vec::new();
@@ -71,7 +79,8 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Ask>)> {
 					fetched_s: first,
 				});
 			} else {
-				lacking.push(s.after(fresh).ok_or_else(|| eyre!("{term:?} at point {p} is short of its depth with no page behind it"))?.clone());
+				let ask = s.after(fresh).ok_or_else(|| eyre!("{term:?} at point {p} is short of its depth with no page behind it"))?.clone();
+				lacking.push(Lacking { ask, cell: Some((t, p)) });
 			}
 		}
 	}

@@ -28,6 +28,11 @@ fn setup(depth: u8) -> Setup {
 	}
 }
 
+/// What a run buys next, without the cells they answer.
+fn asks(s: &Setup, work: &Work) -> Vec<Ask> {
+	scan::asks(s, work).unwrap().into_iter().map(|l| l.ask).collect()
+}
+
 fn work(dir: &Dir, held: &Answers, since: SystemTime) -> Work {
 	Work::at(&dir.0, Box::new(held.clone())).since(Some(since))
 }
@@ -45,7 +50,14 @@ fn place(id: &str, name: &str) -> serde_json::Value {
 #[test]
 fn a_scan_asks_each_point_on_for_each_term_ids_only() {
 	let (dir, held, s) = (Dir::new("scan_asks"), Answers::default(), setup(20));
-	let asks = scan::asks(&s, &work(&dir, &held, SystemTime::now())).unwrap();
+	let lacking = scan::asks(&s, &work(&dir, &held, SystemTime::now())).unwrap();
+	for l in &lacking {
+		let (t, p) = l.cell.expect("a search answers a cell");
+		let body: serde_json::Value = serde_json::from_str(l.ask.body()).unwrap();
+		assert_eq!(body["textQuery"], s.terms[t].as_str());
+		assert_eq!(body["locationBias"]["circle"]["center"]["latitude"], s.points()[p].at[0]);
+	}
+	let asks = asks(&s, &work(&dir, &held, SystemTime::now()));
 	assert_eq!(asks.len(), 8 * 2, "{asks:?}");
 	assert_eq!(s.searches().first, asks.len());
 	let points = s.points();
@@ -66,17 +78,17 @@ fn a_scan_asks_each_point_on_for_each_term_ids_only() {
 fn a_scan_asks_again_what_was_answered_before_it_began() {
 	let (dir, held, s) = (Dir::new("scan_again"), Answers::default(), setup(20));
 	let then = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-	for a in scan::asks(&s, &work(&dir, &held, then)).unwrap() {
+	for a in asks(&s, &work(&dir, &held, then)) {
 		held.answer(&a, ids(&["rival"]), then);
 	}
 	let began = then + Duration::from_secs(60);
-	let again = scan::asks(&s, &work(&dir, &held, began)).unwrap();
+	let again = asks(&s, &work(&dir, &held, began));
 	assert_eq!(again.iter().filter(|a| matches!(a, Ask::Search { .. })).count(), 16, "every search again");
 	assert!(scan::read(&s, &work(&dir, &held, began)).unwrap().cells.iter().flatten().all(Option::is_none));
 	for a in again.iter().filter(|a| matches!(a, Ask::Search { .. })) {
 		held.answer(a, ids(&["rival", "me"]), began + Duration::from_secs(1));
 	}
-	let left = scan::asks(&s, &work(&dir, &held, began)).unwrap();
+	let left = asks(&s, &work(&dir, &held, began));
 	assert_eq!(left, [Ask::details("me"), Ask::details("rival")], "the details of what the answers name");
 }
 
@@ -86,13 +98,13 @@ fn a_scan_asks_again_what_was_answered_before_it_began() {
 fn a_deeper_scan_pages_only_where_a_page_is_behind() {
 	let (dir, held, s) = (Dir::new("scan_pages"), Answers::default(), Setup { terms: vec!["plombier".into()], ..setup(40) });
 	let now = SystemTime::now();
-	let first = scan::asks(&s, &work(&dir, &held, now)).unwrap();
+	let first = asks(&s, &work(&dir, &held, now));
 	assert_eq!(first.len(), 8);
 	held.answer(&first[0], json!({"places": [{"id": "a"}], "nextPageToken": "T"}), now);
 	for a in &first[1..] {
 		held.answer(a, ids(&["a"]), now);
 	}
-	let behind = scan::asks(&s, &work(&dir, &held, now)).unwrap();
+	let behind = asks(&s, &work(&dir, &held, now));
 	let searches: Vec<&Ask> = behind.iter().filter(|a| matches!(a, Ask::Search { .. })).collect();
 	assert_eq!(searches.len(), 1, "{behind:?}");
 	assert!(searches[0].body().contains(r#""pageToken":"T""#));
@@ -156,10 +168,10 @@ fn a_scans_answers_are_harvested() {
 	let (dir, held, s) = (Dir::new("scan_harvest"), Answers::default(), setup(20));
 	testing::fixture(&dir.0).unwrap();
 	let now = SystemTime::now();
-	for a in scan::asks(&s, &work(&dir, &held, now)).unwrap() {
+	for a in asks(&s, &work(&dir, &held, now)) {
 		held.answer(&a, ids(&["rival", "me"]), now);
 	}
-	for a in scan::asks(&s, &work(&dir, &held, now)).unwrap() {
+	for a in asks(&s, &work(&dir, &held, now)) {
 		let Ask::Details { id, .. } = &a else { panic!("only details are left: {a:?}") };
 		held.answer(&a, place(id, "Plomberie"), now);
 	}
