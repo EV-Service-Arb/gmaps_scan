@@ -54,8 +54,6 @@ const PICKER: &str = "absolute top-12 left-1/2 z-9 flex -translate-x-1/2 items-s
 pub enum Pool {
 	/// The product served, as one field per axis and a radius. Loading the pair opens the tab.
 	Study,
-	/// The rankings served; loading one opens it.
-	Ranking,
 	/// The open tabs; loading one switches to it.
 	#[cfg(feature = "hydrate")]
 	Open,
@@ -167,13 +165,6 @@ pub fn TabBar(state: State) -> impl IntoView {
 					on:click=move |_| state.picker.set(Some(Pool::Study))
 				>
 					"+"
-				</span>
-				<span
-					class="tab add rank"
-					title="open a ranking"
-					on:click=move |_| state.picker.set(Some(Pool::Ranking))
-				>
-					"ranking"
 				</span>
 			</span>
 			<span
@@ -288,7 +279,6 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 													&Definition {
 														area: a.clone(),
 														category: None,
-														target: None,
 													}
 														.id()[..8],
 												)
@@ -385,40 +375,6 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 			}
 			.into_any()
 		}
-		Pool::Ranking => view! {
-			<div id="picker" class=PICKER node_ref=root>
-				<Command class="w-80 border border-border">
-					<CommandInput placeholder="find a ranking" />
-					<CommandList>
-						<CommandEmpty>"no ranking — a competitor's card ranks one"</CommandEmpty>
-						{move || {
-							state
-								.rankings
-								.get()
-								.into_iter()
-								.map(|(c, l)| {
-									let name = format!("{l} · {c}");
-									view! {
-										<CommandItem
-											value=name.clone()
-											on_select=Callback::new(move |_| {
-												state.picker.set(None);
-												crate::map::open(state, Some(c.clone()), l.clone());
-											})
-										>
-											<span class="truncate" title=name.clone()>
-												{name.clone()}
-											</span>
-										</CommandItem>
-									}
-								})
-								.collect_view()
-						}}
-					</CommandList>
-				</Command>
-			</div>
-		}
-		.into_any(),
 		#[cfg(feature = "hydrate")]
 		Pool::Open => view! {
 			<div id="picker" class=PICKER node_ref=root>

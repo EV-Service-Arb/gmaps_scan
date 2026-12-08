@@ -8,7 +8,7 @@ use gmaps_scan_core::{
 	model::{Report, Summary, fmt},
 };
 use gmaps_scan_overlay::Legend;
-pub use imp::{activate, at, close, communes, open, pick, rank, run};
+pub use imp::{activate, at, close, communes, pick, run};
 use leptos::prelude::*;
 
 use crate::{
@@ -90,10 +90,6 @@ pub struct State {
 	pub grid: RwSignal<bool>,
 	/// `older`, once it parses, in seconds: what the lattice's reuse is read against.
 	pub older_s: RwSignal<Option<u64>>,
-	/// The term a ranking's badges read; none is their weighted average.
-	pub rank_term: RwSignal<Option<usize>>,
-	/// The rankings served, each by its category's label and its own.
-	pub rankings: RwSignal<Vec<(String, String)>>,
 	/// The countries a base is compiled in for, which a new area is in.
 	pub countries: RwSignal<Vec<String>>,
 	/// The competitor whose dot was last clicked, by its index in the payload.
@@ -148,8 +144,6 @@ impl State {
 			dots: RwSignal::new(true),
 			grid: RwSignal::new(true),
 			older_s: RwSignal::new(None),
-			rank_term: RwSignal::new(None),
-			rankings: RwSignal::new(Vec::new()),
 			countries: RwSignal::new(Vec::new()),
 			competitor: RwSignal::new(None),
 			area_form: RwSignal::new(false),
@@ -485,7 +479,6 @@ pub fn MapView() -> impl IntoView {
 					},
 				)
 			}}
-			{move || s.legend.get().and_then(|l| l.rank).map(|r| view! { <Ranked state=s rank=r /> })}
 
 			<button
 				class="sec"
@@ -599,73 +592,10 @@ pub fn MapView() -> impl IntoView {
 	}
 }
 
-/// A ranking's figures beside the map, and which term its badges read.
-#[component]
-fn Ranked(state: State, rank: gmaps_scan_overlay::Ranking) -> impl IntoView {
-	let figure = |v: Option<String>| v.unwrap_or_else(|| "–".to_owned());
-	view! {
-		<h4>{format!("Rank of {}", rank.name)}</h4>
-		<select
-			id="rankTerm"
-			on:change=move |ev| state.rank_term.set(event_target_value(&ev).parse().ok())
-		>
-			<option value="" prop:selected=rank.term.is_none()>
-				"weighted average"
-			</option>
-			{rank
-				.terms
-				.iter()
-				.enumerate()
-				.map(|(i, t)| {
-					view! {
-						<option value=i.to_string() prop:selected=rank.term == Some(i)>
-							{t.clone()}
-						</option>
-					}
-				})
-				.collect_view()}
-		</select>
-		<table id="rankFigures">
-			<tr>
-				<td class="k" title="average rank where it was found">
-					"ARP"
-				</td>
-				<td>{figure(rank.arp)}</td>
-			</tr>
-			<tr>
-				<td class="k" title="average rank, 20+ counted as 21">
-					"ATRP"
-				</td>
-				<td>{figure(rank.atrp)}</td>
-			</tr>
-			<tr>
-				<td class="k">"in the top 3"</td>
-				<td>{figure(rank.top3)}</td>
-			</tr>
-		</table>
-		<p class="note">
-			{["1–3", "4–10", "11–20", "20+"]
-				.into_iter()
-				.zip(rank.colors)
-				.map(|(what, c)| {
-					view! {
-						<span class="cat">
-							<span class="sw" style=format!("background:{c}")></span>
-							{format!("{what} ")}
-						</span>
-					}
-				})
-				.collect_view()} <br /> {format!("{} of {} nodes held", rank.held, rank.nodes)}
-		</p>
-	}
-}
-
-/// A competitor's card: who it is, and a ranking of it over the area shown.
+/// A competitor's card: who it is.
 #[component]
 fn Competitor(state: State, at: usize) -> impl IntoView {
 	let poi = state.model.with_value(|m| Some(m.as_ref()?.payload.trade.as_ref()?.pois.get(at)?.poi.clone()));
-	let km = RwSignal::new(3u8);
-	let traded = move || crate::map::at(state).is_some_and(|a| a.0.is_some());
 	poi.map(|p| {
 		let (name, addr) = (p.name.clone(), p.addr.clone());
 		view! {
@@ -677,43 +607,6 @@ fn Competitor(state: State, at: usize) -> impl IntoView {
 				</div>
 				<h4>{name}</h4>
 				<div class="note">{addr}</div>
-				<div class="row">
-					<label for="rankKm">"within"</label>
-					<input
-						type="number"
-						id="rankKm"
-						min="1"
-						max="50"
-						step="1"
-						prop:value=move || km.get().to_string()
-						on:input=move |ev| {
-							if let Ok(v) = event_target_value(&ev).parse::<u8>() {
-								km.set(v.clamp(1, 50));
-							}
-						}
-					/>
-					<span>"km"</span>
-				</div>
-				<button
-					id="rankIt"
-					prop:disabled=move || !traded()
-					on:click=move |_| {
-						crate::map::rank(
-							state,
-							gmaps_scan_core::Target {
-								place_id: p.id.clone(),
-								name: p.name.clone(),
-								at: gmaps_scan_core::LatLng {
-									lat: p.lat,
-									lng: p.lng,
-								},
-								radius_km: km.get_untracked(),
-							},
-						)
-					}
-				>
-					"Rank this business"
-				</button>
 			</div>
 		}
 	})
@@ -768,14 +661,12 @@ mod imp {
 
 	/// Server-side the island renders its empty shell; nothing runs until the wasm lands.
 	pub fn wire(_: State) {}
-	pub fn open(_: State, _: Option<String>, _: String) {}
 	pub fn at(_: State) -> Option<(Option<String>, String)> {
 		None
 	}
 	pub fn run(_: State, _: (Option<String>, String), _: Again) {}
 	pub fn activate(_: State, _: usize) {}
 	pub fn close(_: State, _: usize) {}
-	pub fn rank(_: State, _: gmaps_scan_core::Target) {}
 	pub fn pick(_: State, _: Option<String>, _: gmaps_scan_core::Area, _: bool) {}
 	pub async fn communes(_: String) -> Result<Vec<(String, String, u64)>, String> {
 		unreachable!("a local resource is fetched in the page alone")
@@ -925,16 +816,6 @@ mod imp {
 		});
 
 		Effect::new(move |_| {
-			let term = s.rank_term.get();
-			s.shown.track();
-			overlay(|o| {
-				if let Err(e) = o.rank_term(term) {
-					s.banner.set(Some(format!("⚠ {}", String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
-				}
-			});
-		});
-
-		Effect::new(move |_| {
 			s.selected.track();
 			s.refresh_card();
 		});
@@ -952,12 +833,11 @@ mod imp {
 		});
 	}
 
-	/// The two axes served, and the rankings beside them.
+	/// The two axes served.
 	#[derive(serde::Deserialize)]
 	struct Axes {
 		categories: Vec<String>,
 		locations: Vec<Location>,
-		rankings: Vec<Ranking>,
 		countries: Vec<String>,
 		certain: bool,
 		old: String,
@@ -970,12 +850,6 @@ mod imp {
 		area: gmaps_scan_core::Area,
 	}
 
-	#[derive(serde::Deserialize)]
-	struct Ranking {
-		category: String,
-		label: String,
-	}
-
 	/// The axes and the saved keys; the first study is picked the way every later one is.
 	async fn boot(s: State) {
 		let served = match get::<Axes>("/studies.json").await {
@@ -984,7 +858,6 @@ mod imp {
 		};
 		s.categories.set(served.categories);
 		s.locations.set(served.locations.into_iter().map(|l| (l.label, l.area)).collect());
-		s.rankings.set(served.rankings.into_iter().map(|r| (r.category, r.label)).collect());
 		s.countries.set(served.countries);
 		s.certain.set(served.certain);
 		s.older.set(served.old);
@@ -1085,7 +958,6 @@ mod imp {
 		s.report.set(None);
 		s.selected.set(t.selected);
 		s.competitor.set(None);
-		s.rank_term.set(None);
 		s.summary.set(Some(Summary::of(&t.model)));
 		s.shown.update(|n| *n += 1);
 		// a tab carries its own, so switching away from a refusal does not leave it over the next map
@@ -1108,7 +980,7 @@ mod imp {
 	///
 	/// Not `leptos::task::spawn_local`: the picker closes itself on the way in, and a task owned by a
 	/// component that is being disposed is dropped rather than run.
-	pub fn open(s: State, trade: Option<String>, location: String) {
+	fn open(s: State, trade: Option<String>, location: String) {
 		wasm_bindgen_futures::spawn_local(async move {
 			let at = (trade, location);
 			if let Some(i) = s.tabs.with_untracked(|v| v.iter().position(|t| t.at == at)) {
@@ -1217,28 +1089,6 @@ mod imp {
 		s.tiers.set(Vec::new());
 		s.layer.set(None);
 		document().set_title("studies");
-	}
-
-	/// A ranking of `target` over the active tab's area, as a study of its own, opened.
-	pub fn rank(s: State, target: gmaps_scan_core::Target) {
-		wasm_bindgen_futures::spawn_local(async move {
-			let Some((Some(c), l)) = at(s) else { unreachable!("a card ranks only under a category") };
-			let made = text(gloo_net::http::Request::post(&pair("rank", &c, &l)).json(&target))
-				.await
-				.and_then(|j| serde_json::from_str::<String>(&j).map_err(|e| format!("it did not parse — {e}")));
-			let label = match made {
-				Ok(label) => label,
-				Err(e) => return s.banner.set(Some(format!("⚠ ranking {} — {e}", target.name))),
-			};
-			s.rankings.update(|v| {
-				let r = (c.clone(), label.clone());
-				if !v.contains(&r) {
-					v.push(r);
-				}
-			});
-			s.competitor.set(None);
-			open(s, Some(c), label);
-		});
 	}
 
 	/// Every place a city can be in `country`: code, name, people.

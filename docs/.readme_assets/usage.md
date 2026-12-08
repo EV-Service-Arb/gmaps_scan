@@ -10,6 +10,10 @@
 #   depth = 2;
 #   precision = 1;
 
+# Rank a business at every point of a grid around it, for a few terms: what the scan holds, and with
+# --buy what it lacks bought. A setup is JSON, as `gmaps_scan schema scan` describes it.
+gmaps_scan scan setup.json --buy -o read.json
+
 # Refit the ranking model over every ordering the work dir holds.
 gmaps_scan fit
 

@@ -7,9 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::grid::Bbox;
 
-/// "20+": past the one page a ranking asks, and what ATRP counts it as.
-pub const PAST: u8 = 21;
-
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 pub struct Payload {
 	pub name: String,
@@ -26,8 +23,6 @@ pub struct Payload {
 	/// Absent when a location was opened without one. Everything above is the location's, comes out
 	/// of the statistical archive, and costs nothing to ask for.
 	pub trade: Option<Trade>,
-	/// A ranking study's: where its target ranks from each node.
-	pub rank: Option<RankOut>,
 	/// Why the map is less than what was asked for — a spent day of Places quota, or searches the
 	/// work dir does not hold and this build would not buy.
 	#[serde(default)]
@@ -167,7 +162,7 @@ pub struct NodeOut {
 	pub tile: Bbox,
 }
 
-/// Of the searches a study asks from one node — the sweep's first pages, or a ranking's — what is
+/// Of the searches a study asks from one node — the sweep's first pages — what is
 /// held. The page reads full, partial or no reuse off it against its own age.
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 pub struct HeldOut {
@@ -175,64 +170,6 @@ pub struct HeldOut {
 	pub held: usize,
 	/// Unix seconds the oldest held one was fetched.
 	pub oldest_s: Option<u64>,
-}
-
-/// Where one business ranks, node by node of `SamplingOut::nodes`.
-#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
-pub struct RankOut {
-	pub place_id: String,
-	pub name: String,
-	/// The category's weighted terms, in the order `ranks` is indexed by.
-	pub terms: Vec<TermOut>,
-	/// Per term, per node: its place on the one page asked, 1 to 20, or [`PAST`]; None where that
-	/// search is not held.
-	pub ranks: Vec<Vec<Option<u8>>>,
-}
-impl RankOut {
-	/// One rank per node: `term`'s, or with none the terms' weighted average. None where nothing is held.
-	pub fn at_nodes(&self, term: Option<usize>) -> Vec<Option<f64>> {
-		self.over(term, |r| Some(f64::from(r)))
-	}
-
-	pub fn summary(&self, term: Option<usize>) -> Summary {
-		let mean = |v: Vec<f64>| (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64);
-		let all: Vec<f64> = self.at_nodes(term).into_iter().flatten().collect();
-		let found: Vec<f64> = self.over(term, |r| (r < PAST).then_some(f64::from(r))).into_iter().flatten().collect();
-		Summary {
-			arp: mean(found),
-			top3: mean(all.iter().map(|r| f64::from(u8::from(*r <= 3.))).collect()),
-			atrp: mean(all),
-		}
-	}
-
-	/// Per node, the weighted mean of `read` over the terms held there that it reads.
-	fn over(&self, term: Option<usize>, read: impl Fn(u8) -> Option<f64>) -> Vec<Option<f64>> {
-		let n = self.ranks.first().map_or(0, Vec::len);
-		let terms: Vec<(usize, f64)> = match term {
-			Some(t) => vec![(t, 1.)],
-			None => self.terms.iter().map(|t| t.weight).enumerate().collect(),
-		};
-		(0..n)
-			.map(|node| {
-				let (sum, w) = terms
-					.iter()
-					.filter_map(|&(t, w)| Some((read(self.ranks[t][node]?)?, w)))
-					.fold((0., 0.), |(s, ws), (r, w)| (s + r * w, ws + w));
-				(w > 0.).then(|| sum / w)
-			})
-			.collect()
-	}
-}
-
-/// A ranking's figures, over one term or the weighted average of all of them.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Summary {
-	/// Over the nodes where it was found.
-	pub arp: Option<f64>,
-	/// Over every node held, [`PAST`] counted as such.
-	pub atrp: Option<f64>,
-	/// Share of the nodes held where it is in the top 3.
-	pub top3: Option<f64>,
 }
 
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]

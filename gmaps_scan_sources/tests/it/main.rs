@@ -16,12 +16,12 @@ const WHOLE: Reach = Reach { depth: None, precision: 0 };
 struct Answers(Rc<RefCell<HashMap<String, (serde_json::Value, Node)>>>);
 impl Answers {
 	fn answer(&self, ask: &Ask, answer: serde_json::Value) {
-		self.0.borrow_mut().insert(ask.body.clone(), (answer, ask.node));
+		self.0.borrow_mut().insert(ask.body().to_owned(), (answer, ask.node().expect("the sweep asks from a node")));
 	}
 }
 impl Held for Answers {
 	fn held(&self, ask: &Ask) -> eyre::Result<Option<(serde_json::Value, SystemTime)>> {
-		Ok(self.0.borrow().get(&ask.body).map(|(a, _)| (a.clone(), SystemTime::now())))
+		Ok(self.0.borrow().get(ask.body()).map(|(a, _)| (a.clone(), SystemTime::now())))
 	}
 
 	fn every(&self) -> eyre::Result<Vec<Answered>> {

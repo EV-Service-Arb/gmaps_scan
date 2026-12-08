@@ -14,6 +14,7 @@ variant and a row to the table it matches on, not a trait implementation.
 - [`probe::plan`] is the request plan and is pure, so a cache lookup reads it without a key;
   [`probe::cached`] reads what of it was ever answered. A [`Ranking`] carries the [`Region`] it was asked from, which
   is what says who could have been returned — and, for a rectangle, that nobody was standing in it.
+- [`scan::asks`] is what a run of a scan buys next, [`scan::read`] what it holds since it began.
 - [`Work`] is the work dir, the host's [`Held`], `since`, and the policy: how old an answer of
   each [`work::Kind`] may get before it is reported as old. Bulk archives
   download once; anything computed out of them is kept under a key its own inputs decide — the grid

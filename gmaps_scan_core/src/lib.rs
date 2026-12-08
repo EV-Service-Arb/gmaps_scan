@@ -8,14 +8,15 @@ pub mod model;
 pub mod payload;
 pub mod proj;
 pub mod rank;
+pub mod scan;
 
 pub use definition::{
-	Additional, Area, Ask, Category, Column, Country, Cover, Definition, Demand, Excluded, Gcid, Invalid, Keyword, LatLng, Layer, MAX_DEPTH, MAX_PRECISION, Node, Reach, SEARCH_TEXT,
-	Sampling, Searches, Target, keywords, trade_keyword, weighed,
+	Additional, Area, Ask, Category, Column, Country, Cover, Definition, Demand, Excluded, Gcid, Invalid, Keyword, LatLng, Layer, MAX_DEPTH, MAX_PRECISION, Node, PLACE, Reach, SEARCH_TEXT,
+	Sampling, Searches, keywords, trade_keyword, weighed,
 };
 pub use expr::Expr;
 pub use grid::{Cell, CellId, Grid};
 pub use model::Model;
-pub use payload::{Filing, HeldOut, LayerOut, NodeOut, Notice, Payload, Poi, PoiOut, RankOut, SamplingOut, Scale, TermOut, TierOut, Trade};
+pub use payload::{Filing, HeldOut, LayerOut, NodeOut, Notice, Payload, Poi, PoiOut, SamplingOut, Scale, TermOut, TierOut, Trade};
 pub use proj::{Crs, Reproject};
 pub use rank::{Feats, Rank};

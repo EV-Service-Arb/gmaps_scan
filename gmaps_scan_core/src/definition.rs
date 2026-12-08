@@ -57,16 +57,55 @@ pub struct Searches {
 	pub at_most: usize,
 }
 
-/// A [`SEARCH_TEXT`] a study lacks: its host buys it, and keys it by [`SEARCH_TEXT`] and `body`.
+/// Of [`Ask::Details`]: a place's resource, its id after it.
+pub const PLACE: &str = "https://places.googleapis.com/v1/places/";
+
+/// A billed request a study or a scan lacks: its host buys it, and keys it by its URL and body.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ask {
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Ask {
+	/// [`SEARCH_TEXT`], POSTed.
+	Search {
+		/// `X-Goog-FieldMask`.
+		mask: String,
+		/// Sent verbatim: it is the key.
+		body: String,
+		/// The lattice node it is asked from, kept beside the answer, never in its key. None for a scan's
+		/// point, which no lattice may snap to.
+		node: Option<Node>,
+	},
+	/// A place's details: a GET of [`PLACE`] and its id.
+	Details { id: String, mask: String },
+}
+impl Ask {
+	pub fn url(&self) -> String {
+		match self {
+			Self::Search { .. } => SEARCH_TEXT.to_owned(),
+			Self::Details { id, .. } => format!("{PLACE}{id}"),
+		}
+	}
+
+	/// What is sent: a search's body; nothing for a GET.
+	pub fn body(&self) -> &str {
+		match self {
+			Self::Search { body, .. } => body,
+			Self::Details { .. } => "",
+		}
+	}
+
 	/// `X-Goog-FieldMask`.
-	pub mask: String,
-	/// Sent verbatim: it is the key.
-	pub body: String,
-	/// Kept beside the answer, never in its key.
-	pub node: Node,
+	pub fn mask(&self) -> &str {
+		match self {
+			Self::Search { mask, .. } | Self::Details { mask, .. } => mask,
+		}
+	}
+
+	pub fn node(&self) -> Option<Node> {
+		match self {
+			Self::Search { node, .. } => *node,
+			Self::Details { .. } => None,
+		}
+	}
 }
 
 /// Where a search is asked from: a node of a sampling lattice.
@@ -88,9 +127,6 @@ pub struct Definition {
 	pub area: Area,
 	/// None is the area on its own: the grid's layers, and not one billed call.
 	pub category: Option<Category>,
-	/// A ranking study: where one business ranks for the category's terms, node by node of the
-	/// area's sampling. Asked with the category's terms, so it needs one.
-	pub target: Option<Target>,
 }
 impl Definition {
 	/// Fails on the first field that is not one a study can be asked with.
@@ -123,12 +159,6 @@ impl Definition {
 				radius(*radius_m)?;
 			}
 		}
-		if let Some(t) = &self.target {
-			ensure(self.category.is_some(), format!("the ranking of {:?} has no category to take its terms from", t.name))?;
-			ensure(!t.place_id.is_empty() && !t.name.trim().is_empty(), format!("target {t:?} names no place"))?;
-			t.at.check()?;
-			ensure(t.radius_km > 0, format!("the ranking of {:?} reaches no ground", t.name))?;
-		}
 		let Some(c) = &self.category else { return Ok(()) };
 		ensure(c.country == a.country(), format!("category {}·{} applied to an area in {}", c.trade.name, c.country, a.country()))?;
 		c.check()
@@ -146,12 +176,11 @@ impl Definition {
 		sha256(&self.clone().canonical())
 	}
 
-	/// `<trade>·<CC>·<slug>`, then `·<target> <r> km` for a ranking; the slug alone without a category.
+	/// `<trade>·<CC>·<slug>`; the slug alone without a category.
 	pub fn name(&self) -> String {
-		match (&self.category, &self.target) {
-			(Some(c), None) => format!("{}·{}·{}", c.trade.name, c.country, self.area.slug()),
-			(Some(c), Some(t)) => format!("{}·{}·{}·{} {} km", c.trade.name, c.country, self.area.slug(), t.name, t.radius_km),
-			(None, _) => self.area.slug().to_owned(),
+		match &self.category {
+			Some(c) => format!("{}·{}·{}", c.trade.name, c.country, self.area.slug()),
+			None => self.area.slug().to_owned(),
 		}
 	}
 }
@@ -233,20 +262,8 @@ impl std::fmt::Display for Cover {
 pub enum Sampling {
 	/// A square lattice anchored on the centre.
 	Lattice,
-	/// A node on the centre, a ranking's on its target, and 6k on the ring k steps out (docs/rings.typ).
+	/// A node on the centre, and 6k on the ring k steps out (docs/rings.typ).
 	Rings,
-}
-
-/// The business a ranking study follows, and how far from it.
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Target {
-	/// Places' id.
-	pub place_id: String,
-	pub name: String,
-	pub at: LatLng,
-	/// Its rank is read at every node this close to `at`.
-	pub radius_km: u8,
 }
 
 /// A trade set up for a country: everything a study of it reads, whichever area it is applied to.
@@ -416,7 +433,7 @@ pub struct LatLng {
 	pub lng: f64,
 }
 impl LatLng {
-	fn check(&self) -> Result<(), Invalid> {
+	pub(crate) fn check(&self) -> Result<(), Invalid> {
 		ensure((-90. ..=90.).contains(&self.lat) && (-180. ..=180.).contains(&self.lng), format!("{self:?} is not on the globe"))
 	}
 }
@@ -447,7 +464,7 @@ pub fn keywords(raw: &[String]) -> Result<Vec<String>, Invalid> {
 	Ok(out)
 }
 
-fn sha256(v: &impl Serialize) -> String {
+pub(crate) fn sha256(v: &impl Serialize) -> String {
 	let bytes = serde_json::to_vec(v).expect("a definition serialises");
 	Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -456,7 +473,7 @@ fn weight(w: f64) -> bool {
 	w.is_finite() && w > 0.
 }
 
-fn ensure(ok: bool, why: String) -> Result<(), Invalid> {
+pub(crate) fn ensure(ok: bool, why: String) -> Result<(), Invalid> {
 	if ok { Ok(()) } else { Err(Invalid(why)) }
 }
 
@@ -494,11 +511,10 @@ mod tests {
 				excluded: Excluded::default(),
 				demand: None,
 			}),
-			target: None,
 		};
 		def.check().unwrap();
 		assert_eq!(def.id(), PINNED);
 	}
 
-	const PINNED: &str = "4cc3bc70159218af26bb878954a44af415fcde498a6e7bac9bc617a93725072d";
+	const PINNED: &str = "bcc89d269d0927f95dc35c34d0deb91260ee38e5f4aea03ff65e71951edb9b61";
 }

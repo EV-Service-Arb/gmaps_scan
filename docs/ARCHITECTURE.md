@@ -1,67 +1,70 @@
 # gmaps_scan
 
-Where should a service business open. An area and the country base under it describe the ground
+Where should a service business open, and where does one rank. An area and the country base under it describe the ground
 and the statistical grid behind it; a category — one setting of a trade, which is one of Google's
 categories, in a country — describes everything else: the Google categories and keywords its
 competitors are found by, what each keyword is worth, what is never a competitor, and how demand
 follows from whatever columns the grid publishes. The library builds the payload that answers it, and
-the GUI here draws it through the overlay.
+the GUI here draws it through the overlay. A scan answers the second: where one business sits in
+Google's ordering for a few terms, asked from every point of a grid around it (Scans, below).
 
 The question is the input. Retargeting an area, a country or a category is an edit to one of those
 documents, never to the code.
 
 ```
   a category · an area · bases/<CC>.toml ─── a Definition, addressed by its SHA-256
+  a scan's Setup: whom, for what, over which grid ─── addressed by its SHA-256
                    │
    ┌───────────────┴───────────────────────────────────────────┐
-   │ gmaps_scan_sources        network, work dir  │
+   │ gmaps_scan_sources                    network, work dir   │
    │   GridSource ─ INSEE 200 m · GEOSTAT 1 km · ACS by BG     │
-   │   lattice ─ where every search is asked from              │
+   │   lattice ─ where every search of a study is asked from   │
    │   poi, probe ─ the sweep and the probe, out of Held       │
+   │   scan ─ what a scan lacks, and what it read              │
    │   Work { dir, since, Held }                               │
    └──────┬────────────────────────────────────┬───────────────┘
           │                                    │  the grid rolled up by commune
           │                    ┌───────────────┴───────────────────────────┐
-          │                    │ gmaps_scan_misc              │
+          │                    │ gmaps_scan_misc                           │
           │                    │   what a cadastre draws, per commune      │
           │                    └───────────────────────────────────────────┘
    ┌──────┴────────────────────────────────────────────────────┐
-   │ gmaps_scan_core     no I/O, wasm-safe        │
+   │ gmaps_scan_core                   no I/O, wasm-safe       │
    │   Definition · Category · Ask · Country — the vocabulary  │
    │   Reproject · CellId · Grid · Expr                        │
    │   rank — features, Plackett–Luce, COEF, divisors          │
    │   Payload — the whole thin waist                          │
    │   model — Selection, unmet, capture, share, top-N         │
+   │   scan — Setup · Read: figures, rivals, quadrants, moves  │
    └───────┬─────────────────────────────────┬─────────────────┘
            │                                 │
    ┌───────┴────────────────────────┐  ┌─────┴──────────────────────────┐
-   │ gmaps_scan        │  │ gmaps_scan_overlay│
+   │ gmaps_scan                     │  │ gmaps_scan_overlay             │
    │   load · asks · build          │  │   Overlay · Scene · paint.js   │
    │   pressure, at build           │  │   (wasm)                       │
    │   bases compiled in            │  │                                │
    └───────┬──────────────┬─────────┘  └─────┬───────────────┬──────────┘
            │                                                 │
            │   ┌──────────────────────────────────────────┐  │
-           ├──▶│ gmaps_scan_web   the GUI    │◀─┘
+           ├──▶│ gmaps_scan_web                  the GUI  │◀─┘
            │   │   ssr: serve — the axes, one build apiece│
            │   │   hydrate: tabs · picker · pins · panel  │
            │   └──────────────────────┬───────────────────┘
    ┌───────┴──────────────────────────┴──────┐
-   │ gmaps_scan_cli             │
-   │   view · fit · strength · misc · schema │
+   │ gmaps_scan_cli                          │
+   │   view · scan · fit · strength · misc   │
    │   Held: its queries cache (sqlite)      │
    │   run: a pull of Google Places into it  │
    └───────┬─────────────────────────────────┘
    ┌───────┴──────────────────────────┐
-   │ gmaps_scan_rank     │
+   │ gmaps_scan_rank                  │
    │   Observed · Strategy · Strength │
    │   Adam, k-fold, the league table │
    └──────────────────────────────────┘
 ```
 
 A study is a `Definition` (`_core`): an area (a city by the grid's place code, framed by its Core,
-its Hull or a radius about its centre, or a point and a radius) and a category, and for a ranking study the one business it
-follows. The category drives
+its Hull or a radius about its centre, or a point and a radius) and a category. The category drives
 the billed half. The sweep searches its trade's name in the country's language and each of its
 keywords, then each additional Google category's name. A competitor's tier is the first of those
 whose search found it — the trade's, then each additional in order — unless Excluded drops it
@@ -132,7 +135,7 @@ whatever the host's `Held` returns, with when it was fetched; the CLI's reads it
 Public archives are placement's own, under the work dir.
 
 Every search of a study is asked from the nodes of a sampling lattice (`_sources::lattice`): the
-sweep restricts to the square tile around a node, the probe and a ranking stand on the node, biased
+sweep restricts to the square tile around a node, the probe stands on the node, biased
 over the tile's area as a circle. The step is read off population, so a tile holds about
 `PEOPLE_PER_NODE` people and stays under the 60 results Google hands back for it; those 60 are still
 all there is, and whoever ranks under them in a full tile is not on the map. A city's lattice is the
@@ -160,8 +163,8 @@ level +1: a tile's quadrants                             cut short (the depth, o
 
 A pull at p ≥ 0 starts from level 0 and refines only where a search was cut short; at p < 0 from level
 p, unless every tile under one is held. `build` reads every level held, whatever the reach: the
-competitors are what any of it found, and an ordering only one as Google handed it back. A ranking and
-the probe stand on level 0 alone, one page each.
+competitors are what any of it found, and an ordering only one as Google handed it back. The probe
+stands on level 0 alone, one page each.
 
 The host calls `asks` — what the study lacks next — buys those, and asks again, since whether a page or
 a quadrant is behind one is known only once it is answered; once none is lacking it calls `build`.
@@ -184,6 +187,27 @@ in the context of the smallest area frame holding where it was asked from, and n
 The CLI's areas are those of the definitions every `asks` and `build` keeps under
 `studies/<id>.json`. Its name is its bytes' SHA-256, which tells a definition of another
 format, whole and named as passed over, from a corrupt one, an error.
+
+## Scans
+
+A scan is a `scan::Setup`: the business followed (none for "this area", which ranks rivals alone), the
+terms, a square n × n or rings about a centre, the spacing between points, the points left off, the
+depth an ordering is read to, and the source. Every point hands back the whole ordering, so a scan
+of ours ranks every rival on it too. The figures — ARP, ATRP, SoLV, found in — are defined once, on
+`_core::scan`, and every host shows those.
+
+**The source is an enum, and every scan names its own.** `Places` asks Text Search from the point,
+biased over the area the point stands for: ids only, the probe's mask, so a fit harvests a scan's
+answers as it does the probe's. Its ordering is the Places API's, not the local pack (What a map like
+this cannot know). Scans of two sources are never read as one.
+
+**A scan is a pull.** It reads only what was answered since it began (`Work::since`), so it asks every
+search again and its host keeps the answer as a new version; a run that stops resumes from the same
+start and buys only what it lacks. A page past the first is asked only once the one before says one
+is behind it. A place's details are asked once, whenever: what a rival's card reads.
+
+**A scan's point steers no lattice.** Its search is asked from no node, so `Held::nodes`, which a
+lattice snaps its nodes and step to, never returns it.
 
 ## Invariants
 
@@ -215,7 +239,7 @@ format, whole and named as passed over, from a corrupt one, an error.
   entrant over the same orderings, held out by the region each was asked from, and refuses the table
   if counting every competitor the same predicts Google as well. An in-sample likelihood cannot tell
   a fitted weight from a memorised one, and a memorised one paints a map that looks decided.
-- **Only a pull spends.** A Places search is bought by a pull a person pressed for, unasked only
+- **Only a pull spends.** A Places search is bought by a pull a person pressed for — a study's, or a scan's — unasked only
   under `--spend-real-quota-i-am-human`; a build, `fit` and `strength` read only what is held. A
   study that cannot be built out of that says so and opens on the rest.
 - **A billed answer is bought once.** Places answers are kept in the CLI's queries cache, outside the

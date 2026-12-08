@@ -70,6 +70,18 @@ enum Cmd {
 		#[arg(long)]
 		spend_real_quota_i_am_human: bool,
 	},
+	/// Rank a business at every point of a grid around it, for a few terms: what the scan holds since
+	/// its run began, and with `--buy` what it lacks bought of Google Places at settings' `places_key`
+	Scan {
+		/// The scan's setup, as `schema scan` describes it
+		setup: PathBuf,
+		/// Buy what the scan lacks; without it, say what that is
+		#[arg(long)]
+		buy: bool,
+		/// Write what the scan read, as JSON
+		#[arg(short, long)]
+		out: Option<PathBuf>,
+	},
 	/// Print a document's JSON schema. What the tool's own settings look like is `config schema` — a
 	/// study is the question, the settings are what asking it costs
 	Schema { doc: Doc },
@@ -108,6 +120,7 @@ fn main() -> Result<()> {
 		Cmd::Schema { doc } => {
 			let schema = match doc {
 				Doc::Base => schemars::schema_for!(Base),
+				Doc::Scan => schemars::schema_for!(gmaps_scan_core::scan::Setup),
 			};
 			println!("{}", serde_json::to_string_pretty(&schema)?);
 			Ok(())
@@ -149,6 +162,23 @@ fn main() -> Result<()> {
 			});
 			gmaps_scan_web::serve(SocketAddr::from(([127, 0, 0, 1], port)), site, key, categories, studied, works, buyer, certain, old, reach, open)
 		}
+		Cmd::Scan { setup, buy, out } => {
+			let setup: gmaps_scan_core::scan::Setup =
+				serde_json::from_slice(&std::fs::read(&setup).wrap_err_with(|| format!("reading {}", setup.display()))?).wrap_err_with(|| format!("{} is not a scan's setup", setup.display()))?;
+			let places = places::Places {
+				key: cfg.places_key,
+				cache: cfg.queries_cache,
+				resume: work.path().join("resume"),
+				works: Arc::new(works),
+				turn: Mutex::default(),
+			};
+			let read = places.scan(&setup, buy)?;
+			print!("{}", scanned(&read));
+			match out {
+				Some(out) => write(out, &serde_json::to_string_pretty(&read)?),
+				None => Ok(()),
+			}
+		}
 		Cmd::Misc { country, tally, per, floor, out } => {
 			let compiled = gmaps_scan_misc::compile(country, tally, &per, floor, &work)?;
 			report(compiled.stats());
@@ -162,6 +192,68 @@ fn main() -> Result<()> {
 enum Doc {
 	/// A country's, compiled into the library: the grid, its columns and layers.
 	Base,
+	/// A scan's setup: whom it ranks, for what, over which grid.
+	Scan,
+}
+
+/// What a scan read: per term the target's figures and its square's ranks, then the rivals that lead.
+fn scanned(read: &gmaps_scan_core::scan::Read) -> String {
+	use std::fmt::Write;
+
+	use gmaps_scan_core::scan::{Rank, Shape};
+	let (s, mut o) = (&read.setup, String::new());
+	let all = read.asked();
+	let one = |v: Option<f64>| v.map_or_else(|| "–".to_owned(), |v| format!("{v:.1}"));
+	let terms: Vec<usize> = (0..s.terms.len()).collect();
+	let places = read.by_id();
+	for (t, term) in s.terms.iter().enumerate() {
+		writeln!(o, "{term:?}").expect("a String takes writes");
+		let Some(target) = &s.target else { continue };
+		let f = read.figures(&target.place_id, &[t], &all);
+		writeln!(
+			o,
+			"  {}: ARP {} (found in {}/{}) · ATRP {} · SoLV {}",
+			target.name,
+			one(f.arp),
+			f.found,
+			f.answered,
+			one(f.atrp),
+			f.solv.map_or_else(|| "–".to_owned(), |v| format!("{v:.0}%"))
+		)
+		.expect("a String takes writes");
+		if let Shape::Square { side } = s.shape {
+			for row in 0..usize::from(side) {
+				let cells: Vec<String> = (0..usize::from(side))
+					.map(|col| {
+						let p = row * usize::from(side) + col;
+						match read.rank(&target.place_id, t, p) {
+							_ if !all.contains(&p) => "  ·".to_owned(),
+							None => "  ?".to_owned(),
+							Some(Rank::At(r)) => format!("{r:>3}"),
+							Some(Rank::Past) => format!("{:>3}", format!("{}+", s.depth)),
+						}
+					})
+					.collect();
+				writeln!(o, "   {}", cells.join("")).expect("a String takes writes");
+			}
+		}
+	}
+	writeln!(o, "rivals, most SoLV first:").expect("a String takes writes");
+	for (id, f) in read.rivals(&terms).into_iter().take(10) {
+		let p = places.get(id.as_str());
+		writeln!(
+			o,
+			"  {:<40} SoLV {:>3.0}% · ATRP {} · found in {}/{}{}",
+			p.map_or(id.as_str(), |p| p.name.as_str()),
+			f.solv.expect("a rival named is answered somewhere"),
+			one(f.atrp),
+			f.found,
+			f.answered,
+			p.and_then(|p| Some(format!(" · {:.1}★ {}", p.rating?, p.reviews))).unwrap_or_default()
+		)
+		.expect("a String takes writes");
+	}
+	o
 }
 
 /// Every ordering held, read in the context of the areas the work dir's definitions are over.
@@ -308,7 +400,6 @@ mod tests {
 				excluded: Excluded::default(),
 				demand: None,
 			}),
-			target: None,
 		}
 	}
 

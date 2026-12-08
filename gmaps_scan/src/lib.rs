@@ -7,13 +7,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eyre::{Result, WrapErr, bail, ensure};
 use gmaps_scan_core::{
-	Area, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, RankOut, Reach, SamplingOut, Scale, Searches,
-	Target, TierOut,
+	Area, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, Reach, SamplingOut, Scale, Searches, TierOut,
 	model::CUTOFF,
-	payload::{self, PAST},
+	payload,
 	rank::{self, Biz, Feats, Rank, Shop},
 };
-pub use gmaps_scan_sources::{Answered, Held, Ranking, Region, Work};
+pub use gmaps_scan_sources::{Answered, Held, Ranking, Region, Work, scan};
 use gmaps_scan_sources::{
 	Frame, GridSource, Ground, Lattice, grid, harvest,
 	lattice::{self, Tiles},
@@ -63,13 +62,10 @@ pub struct Study {
 	layers: Vec<Layer>,
 }
 impl Study {
-	/// The circle drawn and the nodes asked from: a ranking's are the nodes inside its frame.
+	/// The circle drawn and the nodes asked from.
 	fn sampled(&self, work: &Work) -> Result<Sampled> {
 		let Ground { frame, lattice } = lattice::ground(&self.def, self.grid.source, self.grid.vintage, work)?;
-		let tiles = match self.def.target {
-			None => lattice.covering(&frame, work)?,
-			Some(_) => lattice.within(&frame, work)?.into(),
-		};
+		let tiles = lattice.covering(&frame, work)?;
 		let nodes: Vec<Node> = tiles.tiles.iter().take_while(|t| t.level == 0).map(|t| t.node).collect();
 		ensure!(!nodes.is_empty(), "{} stands on no node of its lattice", self.name);
 		Ok(Sampled { frame, lattice, nodes, tiles })
@@ -114,16 +110,13 @@ impl Study {
 
 	/// The Places searches a pull of this study at `reach` buys next; none for an area on its own.
 	/// Whether a page or a quadrant is behind one is known only once it is answered, so a pull asks
-	/// again until none is lacking. A ranking buys one page of each of its node searches, whatever the reach.
+	/// again until none is lacking.
 	pub fn asks(&self, work: &Work, reach: Reach) -> Result<Vec<Ask>> {
 		reach.check()?;
 		self.keep(work)?;
 		let Some(c) = &self.def.category else { return Ok(Vec::new()) };
 		let s = self.sampled(work)?;
-		match self.def.target {
-			None => poi::cached(c, s.tiles, &s.frame, work)?.asks(reach),
-			Some(_) => Ok(lacking(probe::cached(work, &plan(c, &s))?)),
-		}
+		poi::cached(c, s.tiles, &s.frame, work)?.asks(reach)
 	}
 
 	/// What a pull of this study at `reach` buys, as [`asks`](Self::asks) does.
@@ -137,17 +130,7 @@ impl Study {
 			});
 		};
 		let s = self.sampled(work)?;
-		match self.def.target {
-			None => poi::cached(c, s.tiles, &s.frame, work)?.quote(reach),
-			Some(_) => {
-				let n = lacking(probe::cached(work, &plan(c, &s))?).len();
-				Ok(Searches {
-					first: n,
-					expected: Some(n as f64),
-					at_most: n,
-				})
-			}
-		}
+		poi::cached(c, s.tiles, &s.frame, work)?.quote(reach)
 	}
 
 	/// How its category files what is held, and what a pull at `reach` lacks: a preview, so the
@@ -158,7 +141,6 @@ impl Study {
 			.category
 			.as_ref()
 			.ok_or_else(|| eyre::eyre!("{} is an area on its own, with nothing to file", self.name))?;
-		ensure!(self.def.target.is_none(), "{} is a ranking, whose sweep is its area's", self.name);
 		let s = self.sampled(work)?;
 		let inv = poi::cached(c, s.tiles, &s.frame, work)?;
 		Ok(gmaps_scan_core::Filing {
@@ -208,24 +190,15 @@ impl Study {
 			layers: Vec::new(),
 			sampling: sampling.clone(),
 			trade: None,
-			rank: None,
 			notice: None,
 		})?;
-		let (trade, rank, notice) = match &self.def.category {
-			None => (None, None, None),
+		let (trade, notice) = match &self.def.category {
+			None => (None, None),
 			Some(c) => {
 				let inv = poi::cached(c, tiles, &s.frame, work)?;
 				let asked = probe::cached(work, &plan(c, &s))?;
-				let (missing, rank) = match &self.def.target {
-					None => {
-						sampling.held = Some(inv.held.clone());
-						(inv.held.iter().map(|h| h.asks - h.held).sum(), None)
-					}
-					Some(t) => {
-						sampling.held = Some(probe::held(&asked, terms(c).len()));
-						(asked.iter().filter(|a| matches!(a, probe::Asked::Lacking(_))).count(), Some(ranked(t, c, &asked, s.nodes.len())))
-					}
-				};
+				sampling.held = Some(inv.held.clone());
+				let missing: usize = inv.held.iter().map(|h| h.asks - h.held).sum();
 				let notice = (missing > 0).then(|| Notice {
 					text: match inv.pois.len() {
 						0 => format!("{missing} of the Places searches this study is built from hold nothing, and a pull buys them. {EMPTY}"),
@@ -235,12 +208,11 @@ impl Study {
 					},
 					missing: Some(missing),
 				});
-				// a ranking's sweep is not its own to lack: it is whatever its area holds
-				let trade = match (notice.is_some() || rank.is_some(), inv.pois.is_empty()) {
+				let trade = match (notice.is_some(), inv.pois.is_empty()) {
 					(true, true) => None,
 					_ => Some(billed(c, &cells, &grid, inv, &s.nodes, &probe::orderings(asked))?),
 				};
-				(trade, rank, notice)
+				(trade, notice)
 			}
 		};
 		let mut layers = Vec::new();
@@ -265,7 +237,6 @@ impl Study {
 			layers,
 			sampling,
 			trade,
-			rank,
 			notice,
 			..grid.payload
 		})
@@ -305,7 +276,6 @@ pub fn harvest(areas: &[Area], work: &Work) -> Result<Vec<Evidence>> {
 		let study = load(&Definition {
 			area: area.clone(),
 			category: None,
-			target: None,
 		})?;
 		let Ground { frame, .. } = lattice::ground(&study.def, study.grid.source, study.grid.vintage, work)?;
 		if framed.iter().any(|(f, _)| *f == frame) {
@@ -405,35 +375,6 @@ struct Sampled {
 /// One search per node and weighted term, from the node, at the lattice's bias.
 fn plan(c: &Category, s: &Sampled) -> Vec<(Ranking, Node, serde_json::Value)> {
 	probe::plan(&s.nodes, &texts(&terms(c)), s.lattice.bias_m())
-}
-
-fn lacking(asked: Vec<probe::Asked>) -> Vec<Ask> {
-	asked
-		.into_iter()
-		.filter_map(|a| match a {
-			probe::Asked::Lacking(ask) => Some(ask),
-			probe::Asked::Held(..) => None,
-		})
-		.collect()
-}
-
-/// The target's place on each held page of `asked`, the plan's own order: node by node, term by term.
-fn ranked(t: &Target, c: &Category, asked: &[probe::Asked], nodes: usize) -> RankOut {
-	let terms = terms(c);
-	assert_eq!(asked.len(), nodes * terms.len(), "the plan is one search per node and term");
-	let mut ranks = vec![vec![None; nodes]; terms.len()];
-	for (k, a) in asked.iter().enumerate() {
-		if let probe::Asked::Held(r, _) = a {
-			let at = r.ids.iter().take(CAP).position(|id| *id == t.place_id);
-			ranks[k % terms.len()][k.div_euclid(terms.len())] = Some(at.map_or(PAST, |i| u8::try_from(i + 1).expect("a page is 20 long")));
-		}
-	}
-	RankOut {
-		place_id: t.place_id.clone(),
-		name: t.name.clone(),
-		terms: terms.into_iter().map(|(text, weight)| payload::TermOut { text, weight }).collect(),
-		ranks,
-	}
 }
 
 /// The grid and everything derived from it. Everything up to, and not including, the billed part.

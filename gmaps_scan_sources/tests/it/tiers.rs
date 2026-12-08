@@ -76,7 +76,7 @@ fn a_competitor_is_tiered_by_the_search_that_found_it() {
 	let asked = poi::cached(&category, node.to_vec().into(), &frame, &work).unwrap().asks(WHOLE).unwrap();
 	let mut queries: Vec<String> = Vec::new();
 	for a in &asked {
-		let q = serde_json::from_str::<serde_json::Value>(&a.body).unwrap()["textQuery"].as_str().unwrap().to_owned();
+		let q = serde_json::from_str::<serde_json::Value>(a.body()).unwrap()["textQuery"].as_str().unwrap().to_owned();
 		if !queries.contains(&q) {
 			queries.push(q);
 		}
@@ -102,7 +102,7 @@ fn a_competitor_is_tiered_by_the_search_that_found_it() {
 		("Électricien", vec![place("c", "Bati Pro", "plumber"), place("d", "Plombier Volt", "plumber")]),
 	]);
 	for a in &asked {
-		let q = serde_json::from_str::<serde_json::Value>(&a.body).unwrap()["textQuery"].as_str().unwrap().to_owned();
+		let q = serde_json::from_str::<serde_json::Value>(a.body()).unwrap()["textQuery"].as_str().unwrap().to_owned();
 		held.answer(a, serde_json::json!({ "places": answers[q.as_str()] }));
 	}
 

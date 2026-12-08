@@ -13,8 +13,6 @@ body{font:13px/1.45 system-ui,sans-serif} /* not on html: the uikit is sized in 
 .tab .x:hover{color:#ff7b7b}
 .tab.add{padding:0 12px;color:#8892a0}
 .adds{display:flex;align-items:stretch}
-.adds .rank{max-width:0;padding:0;overflow:hidden;opacity:0;white-space:nowrap;transition:max-width .15s ease,padding .15s ease,opacity .15s}
-.adds:hover .rank{max-width:120px;padding:0 12px;opacity:1}
 #gear{margin-left:auto;padding:0 12px;display:flex;align-items:center;cursor:pointer;color:#8892a0}
 #gear:hover{color:#e8e8ea}
 #settings{z-index:9;top:50px;left:50%;transform:translateX(-50%);width:340px}

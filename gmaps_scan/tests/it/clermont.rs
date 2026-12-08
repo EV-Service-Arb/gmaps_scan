@@ -20,7 +20,6 @@ fn narrowed(category: Option<Category>) -> Study {
 			cover: Cover::Core,
 		},
 		category,
-		target: None,
 	};
 	gmaps_scan::load(&def).unwrap()
 }

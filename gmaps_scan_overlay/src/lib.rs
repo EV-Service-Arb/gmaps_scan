@@ -7,7 +7,7 @@ use std::{
 use gmaps_scan_core::{
 	HeldOut, LatLng, Model, Payload,
 	model::{Ages, HAZE, LEVELS, LayerRef, LayerSpec, Selection, Summary, TradeLayer, categories, fmt, haze, layer_id, ramp, world_x, world_y},
-	payload::{PAST, Scale},
+	payload::Scale,
 };
 use js_sys::Function;
 use serde::{Deserialize, Serialize};
@@ -23,8 +23,6 @@ const REUSE: [&str; 3] = ["#3fb950", "#d29922", "#9aa0a6"];
 
 /// A node a study asks nothing of: the location on its own.
 const UNASKED: &str = "#ffffff";
-/// Ranks 1–3, 4–10, 11–20 and 20+.
-const BADGE: [&str; 4] = ["#1a7f37", "#bf8700", "#e8710a", "#cf222e"];
 type Hooks = (
 	Closure<dyn Fn(f64, f64, f64, f64)>,
 	Closure<dyn Fn(usize)>,
@@ -56,8 +54,6 @@ pub struct Legend {
 	pub ages: Option<Ages>,
 	/// The sampling lattice drawn; null while it is off.
 	pub grid: Option<Grid>,
-	/// A ranking study's figures, over the term `rank_term` picked.
-	pub rank: Option<Ranking>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize, Tsify)]
@@ -69,22 +65,6 @@ pub struct Grid {
 	pub reuse: Option<[usize; 3]>,
 	/// The colour of each of those three.
 	pub colors: [String; 3],
-}
-
-#[derive(Clone, Deserialize, PartialEq, Serialize, Tsify)]
-pub struct Ranking {
-	pub name: String,
-	pub terms: Vec<String>,
-	/// Into `terms`; null is their weighted average.
-	pub term: Option<usize>,
-	pub arp: Option<String>,
-	pub atrp: Option<String>,
-	pub top3: Option<String>,
-	/// Nodes held, and nodes asked.
-	pub held: usize,
-	pub nodes: usize,
-	/// The badges' buckets, best first: 1–3, 4–10, 11–20, 20+.
-	pub colors: [String; 4],
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize, Tsify)]
@@ -180,7 +160,6 @@ impl Overlay {
 				dots: false,
 				grid: true,
 				older_s: None,
-				rank_term: None,
 				pulling: None,
 				hide_imputed: false,
 				legend: None,
@@ -288,22 +267,6 @@ impl Overlay {
 		});
 	}
 
-	/// The term a ranking's badges read, by `Legend.rank.terms` index; null: their weighted average. One
-	/// past the shown study's terms is the host's mistake.
-	#[wasm_bindgen(js_name = rankTerm)]
-	pub fn rank_term(&self, term: Option<usize>) -> Result<(), JsError> {
-		if let Some(t) = term
-			&& !self.inner.borrow().model.as_ref().and_then(|m| m.payload.rank.as_ref()).is_some_and(|r| t < r.terms.len())
-		{
-			return Err(JsError::new(&format!("the shown study ranks on no term {t}")));
-		}
-		run(&self.inner, |i| {
-			i.rank_term = term;
-			i.repaint()
-		});
-		Ok(())
-	}
-
 	/// A pull under way: each node's searches answered and asked, in pairs, by `Payload.sampling.nodes`
 	/// index; null once it ends. A node it asks of is badged with both, coloured by how far along it is.
 	pub fn pulling(&self, nodes: Option<Vec<u32>>) -> Result<(), JsError> {
@@ -377,7 +340,6 @@ struct Inner {
 	dots: bool,
 	grid: bool,
 	older_s: Option<f64>,
-	rank_term: Option<usize>,
 	/// Of a pull under way, each node's searches answered and asked, in pairs.
 	pulling: Option<Vec<u32>>,
 	hide_imputed: bool,
@@ -409,7 +371,6 @@ impl Inner {
 		self.scene.show(model.iter().cloned().collect());
 		if changed {
 			self.focus = 0;
-			self.rank_term = None;
 			self.pulling = None; // of another lattice, until the host says
 			self.now_s = js_sys::Date::now() / 1000.;
 		}
@@ -469,10 +430,9 @@ impl Inner {
 				competitors: None,
 				ages: None,
 				grid: None,
-				rank: None,
 			});
 		};
-		let (grid, rank) = self.lattice(&m);
+		let grid = self.lattice(&m);
 		let spec: Option<LayerSpec> = m.layers().into_iter().find(|l| Some(layer_id(&l.name)) == self.heat);
 		let values: Vec<f64> = match spec.as_ref().map(|s| s.source) {
 			None => vec![0.; m.n()],
@@ -521,20 +481,17 @@ impl Inner {
 			competitors,
 			ages,
 			grid,
-			rank,
 		})
 	}
 
-	/// The lattice onto the scene, each node's ring by its reuse and its badge by the target's rank, and
-	/// what the legend says of both.
-	fn lattice(&self, m: &Model) -> (Option<Grid>, Option<Ranking>) {
+	/// The lattice onto the scene, each node's ring by its reuse and its badge by a pull's progress, and
+	/// what the legend says of it.
+	fn lattice(&self, m: &Model) -> Option<Grid> {
 		let s = &m.payload.sampling;
-		let rank = m.payload.rank.as_ref();
-		let ranks = rank.map(|r| r.at_nodes(self.rank_term));
 		let reuse: Option<Vec<usize>> = s.held.as_ref().map(|h| h.iter().map(|h| reuse(h, self.older_s, self.now_s)).collect());
-		if !self.grid && rank.is_none() && self.pulling.is_none() {
+		if !self.grid && self.pulling.is_none() {
 			self.scene.grid("[]");
-			return (None, None);
+			return None;
 		}
 		let nodes: Vec<serde_json::Value> = s
 			.nodes
@@ -542,8 +499,8 @@ impl Inner {
 			.enumerate()
 			.map(|(n, node)| {
 				let pulled = self.pulling.as_ref().map(|p| (p[2 * n], p[2 * n + 1])).filter(|(_, asked)| *asked > 0);
-				let badge = match pulled {
-					Some((done, asked)) => Some((
+				let badge = pulled.map(|(done, asked)| {
+					(
 						format!("{done}/{asked}"),
 						REUSE[if done == asked {
 							0
@@ -552,12 +509,8 @@ impl Inner {
 						} else {
 							2
 						}],
-					)),
-					None => ranks.as_ref().and_then(|r| r[n]).map(|v| match v >= f64::from(PAST) {
-						true => ("20+".to_owned(), BADGE[3]),
-						false => (format!("{v:.0}"), BADGE[[3., 10., 20.].iter().position(|b| v.round() <= *b).expect("under PAST")]),
-					}),
-				};
+					)
+				});
 				let (lat, lon) = (node.tile.lat, node.tile.lon);
 				serde_json::json!({
 					"x": world_x(node.at[1]), "y": world_y(node.at[0]),
@@ -568,28 +521,12 @@ impl Inner {
 			})
 			.collect();
 		self.scene.grid(&serde_json::to_string(&nodes).expect("a Vec<Value> serialises"));
-		let grid = self.grid.then(|| Grid {
+		self.grid.then(|| Grid {
 			step_m: s.step_m,
 			nodes: s.nodes.len(),
 			reuse: reuse.as_ref().map(|r| [0, 1, 2].map(|k| r.iter().filter(|x| **x == k).count())),
 			colors: REUSE.map(str::to_owned),
-		});
-		let rank = rank.map(|r| {
-			let sum = r.summary(self.rank_term);
-			let one = |v: Option<f64>| v.map(|v| format!("{v:.1}"));
-			Ranking {
-				name: r.name.clone(),
-				terms: r.terms.iter().map(|t| t.text.clone()).collect(),
-				term: self.rank_term,
-				arp: one(sum.arp),
-				atrp: one(sum.atrp),
-				top3: sum.top3.map(|v| format!("{:.0}%", v * 100.)),
-				held: ranks.as_ref().map_or(0, |r| r.iter().flatten().count()),
-				nodes: s.nodes.len(),
-				colors: BADGE.map(str::to_owned),
-			}
-		});
-		(grid, rank)
+		})
 	}
 
 	/// The legend, unless it reads as the last one did.

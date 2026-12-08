@@ -1,0 +1,105 @@
+//! A scan out of what the work dir's [`Held`] holds since it began ([`Work::since`]): what a run of it
+//! buys next, and what it reads. A scan asks every answer again, so what it is read from is only ever
+//! its own; a place's details are asked once, whenever.
+//!
+//! ```text
+//! run ─┬─ asks ─ each point's search per term, short of its depth since the scan began; the details
+//!      │         of each place a whole search names, none held ─▶ the host buys them
+//!      └─ again, until none is lacking: whether a page is behind one is known once it is answered
+//! ```
+use std::{collections::BTreeSet, time::UNIX_EPOCH};
+
+use eyre::{Result, WrapErr, eyre};
+use gmaps_scan_core::{
+	Ask,
+	scan::{Answer, Cells, MASK, PAGE, Place, Read, Setup},
+};
+
+use crate::{
+	poi,
+	work::{Kind, Work},
+};
+
+/// What a run of `setup` buys next.
+pub fn asks(setup: &Setup, work: &Work) -> Result<Vec<Ask>> {
+	let (cells, mut lacking) = walk(setup, work)?;
+	for id in named(setup, &cells) {
+		let ask = Ask::details(id);
+		if work.answer(&ask)?.is_none() {
+			lacking.push(ask);
+		}
+	}
+	Ok(lacking)
+}
+
+/// What `setup` holds: each search whole since the scan began, and the details held of the places they name.
+pub fn read(setup: &Setup, work: &Work) -> Result<Read> {
+	let (cells, _) = walk(setup, work)?;
+	let mut places = Vec::new();
+	for id in named(setup, &cells) {
+		if let Some((answer, _)) = work.answer(&Ask::details(id))? {
+			places.push(place(&answer).wrap_err_with(|| format!("the details held of {id}"))?);
+		}
+	}
+	Ok(Read {
+		setup: setup.clone(),
+		cells,
+		places,
+	})
+}
+
+/// Per term, per point, its answer when whole since the scan began; and the next page of every search
+/// that is not.
+fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Ask>)> {
+	setup.check()?;
+	let (points, pages) = (setup.points(), usize::from(setup.depth.div_euclid(PAGE)));
+	let mut lacking = Vec::new();
+	let mut cells = vec![vec![None; points.len()]; setup.terms.len()];
+	for (t, term) in setup.terms.iter().enumerate() {
+		for p in setup.on() {
+			let s = poi::search_text(work, &setup.body(term, points[p].at), None, MASK, pages, Kind::Ordering)?;
+			let fresh = s.fresh();
+			if fresh == pages || (fresh > 0 && !s.pages[fresh - 1].more) {
+				let first = s.pages[0].at.duration_since(UNIX_EPOCH).wrap_err("fetched before 1970")?.as_secs();
+				cells[t][p] = Some(Answer {
+					ids: s.pages[..fresh].iter().flat_map(|pg| pg.hits.iter().map(|(id, _)| id.clone())).collect(),
+					fetched_s: first,
+				});
+			} else {
+				lacking.push(s.after(fresh).ok_or_else(|| eyre!("{term:?} at point {p} is short of its depth with no page behind it"))?.clone());
+			}
+		}
+	}
+	Ok((cells, lacking))
+}
+
+/// Every place the answers name, to the depth.
+fn named<'a>(setup: &Setup, cells: &'a Cells) -> BTreeSet<&'a str> {
+	cells
+		.iter()
+		.flatten()
+		.flatten()
+		.flat_map(|a| a.ids.iter().take(usize::from(setup.depth)).map(String::as_str))
+		.collect()
+}
+
+/// A Place Details answer at [`DETAILS_MASK`](gmaps_scan_core::scan::DETAILS_MASK).
+fn place(p: &serde_json::Value) -> Result<Place> {
+	let text = |v: &serde_json::Value| v["text"].as_str().map(str::to_owned);
+	let id = p["id"].as_str().ok_or_else(|| eyre!("no id: {p}"))?;
+	Ok(Place {
+		id: id.to_owned(),
+		name: text(&p["displayName"]).ok_or_else(|| eyre!("{id} has no name: {p}"))?,
+		at: [
+			p["location"]["latitude"].as_f64().ok_or_else(|| eyre!("{id} has no location: {p}"))?,
+			p["location"]["longitude"].as_f64().ok_or_else(|| eyre!("{id} has no location: {p}"))?,
+		],
+		rating: p["rating"].as_f64(),
+		reviews: match p.get("userRatingCount") {
+			None => 0, // Places leaves the count out where nobody reviewed it
+			Some(n) => u32::try_from(n.as_u64().ok_or_else(|| eyre!("{id}'s review count is {n}"))?)?,
+		},
+		category: text(&p["primaryTypeDisplayName"]),
+		status: p["businessStatus"].as_str().map(str::to_owned),
+	})
+}

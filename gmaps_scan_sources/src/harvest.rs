@@ -1,9 +1,10 @@
 //! Every ordering a host holds, each read off its own request: the rectangle its body is restricted
 //! to or the circle it is biased to, its `textQuery` the term, its pages chained by `nextPageToken`.
+//! A place's details held describe it, as a search's answer does.
 use std::{collections::HashMap, time::SystemTime};
 
 use eyre::{Result, WrapErr, bail, ensure};
-use gmaps_scan_core::{grid::Bbox, rank::Shop};
+use gmaps_scan_core::{SEARCH_TEXT, grid::Bbox, rank::Shop};
 use indexmap::IndexMap;
 
 use crate::{Answered, Ranking, Region, Work};
@@ -25,7 +26,16 @@ pub fn held(work: &Work) -> Result<Harvest> {
 	let mut described: IndexMap<&str, (&serde_json::Value, SystemTime)> = IndexMap::new();
 	for a in &answered {
 		if let Some(e) = a.answer.get("error") {
-			bail!("Places text search {}: {e}", a.body);
+			bail!("Places {} {}: {e}", a.url, a.body);
+		}
+		if a.url != SEARCH_TEXT {
+			if a.answer.get("displayName").is_some() {
+				let id = a.answer["id"].as_str().ok_or_else(|| eyre::eyre!("{} answered without an id", a.url))?;
+				if described.get(id).is_none_or(|(_, at)| *at < a.at) {
+					described.insert(id, (&a.answer, a.at));
+				}
+			}
+			continue;
 		}
 		for p in places(a)? {
 			let id = p["id"].as_str().ok_or_else(|| eyre::eyre!("Places returned a result without an id: {p}"))?;

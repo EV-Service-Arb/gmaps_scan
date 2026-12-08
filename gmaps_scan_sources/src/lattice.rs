@@ -283,8 +283,7 @@ pub fn quadrants(n: &Node) -> [Node; 4] {
 	})
 }
 
-/// What a study stands on: the circle it frames — a ranking's is its target's surroundings — and the
-/// lattice it asks from.
+/// What a study stands on: the circle it frames, and the lattice it asks from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ground {
 	pub frame: Frame,
@@ -293,10 +292,6 @@ pub struct Ground {
 
 /// Out of the grid alone, which is the same under one vintage on every host.
 pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -> Result<Ground> {
-	let ranked = def.target.as_ref().map(|t| Frame {
-		center: [t.at.lat, t.at.lng],
-		radius_m: f64::from(t.radius_km) * 1000.,
-	});
 	let people_in = |frame: &Frame| -> Result<f64> {
 		let g = grid::load(source, vintage, frame.bbox(), work)?;
 		let people = &g.columns[source.people(vintage)?];
@@ -317,11 +312,10 @@ pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -
 			let rho = people_in(&core)? / core.area_m2();
 			let raw = raw(rho);
 			Ground {
-				frame: match (ranked, cover) {
-					(Some(frame), _) => frame,
-					(None, Cover::Core) => core,
-					(None, Cover::Hull) => hull(&cells, HULL * total),
-					(None, Cover::Radius(m)) => Frame { center: at, radius_m: *m },
+				frame: match cover {
+					Cover::Core => core,
+					Cover::Hull => hull(&cells, HULL * total),
+					Cover::Radius(m) => Frame { center: at, radius_m: *m },
 				},
 				lattice: Lattice {
 					origin: at,
@@ -340,15 +334,11 @@ pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -
 			let rho = people_in(&area)? / area.area_m2();
 			// several nodes in the circle however few live in it
 			let most = ((radius_m / 2. / 100.).floor() * 100.).max(100.);
-			let frame = ranked.unwrap_or(area);
 			let raw = raw(rho).min(most);
 			Ground {
-				frame,
+				frame: area,
 				lattice: Lattice {
-					origin: match sampling {
-						Sampling::Lattice => area.center,
-						Sampling::Rings => frame.center,
-					},
+					origin: area.center,
 					step_m: rounded(raw),
 					raw_m: raw,
 					sampling: *sampling,

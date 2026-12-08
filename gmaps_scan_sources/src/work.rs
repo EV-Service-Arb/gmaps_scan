@@ -68,9 +68,10 @@ pub trait Held {
 	fn nodes(&self, within: Bbox) -> Result<Vec<Node>>;
 }
 
-/// One version of a held answer: the body it was asked with, as an [`Ask`]'s.
+/// One version of a held answer: the URL and body it was asked with, as an [`Ask`]'s.
 #[derive(Clone, Debug)]
 pub struct Answered {
+	pub url: String,
 	pub body: String,
 	pub answer: serde_json::Value,
 	pub at: SystemTime,

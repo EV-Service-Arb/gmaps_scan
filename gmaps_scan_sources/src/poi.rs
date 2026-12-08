@@ -327,7 +327,7 @@ struct Branch {
 }
 impl Branch {
 	fn read(work: &Work, q: &str, node: Node, level: i8) -> Result<Self> {
-		let s = search_text(work, &ask(q, node.tile), node, FIELDS, PAGES, Kind::Inventory)?;
+		let s = search_text(work, &ask(q, node.tile), Some(node), FIELDS, PAGES, Kind::Inventory)?;
 		let kids = match (0..gmaps_scan_core::MAX_PRECISION).contains(&level) && !s.pages.is_empty() && !s.ended(s.fresh()) {
 			true => quadrants(&node).into_iter().map(|n| Self::read(work, q, n, level + 1)).collect::<Result<_>>()?,
 			false => Vec::new(),
@@ -486,7 +486,7 @@ pub(crate) struct Page {
 
 /// One text search, paged, in rank order, out of what the work dir's `Held` holds, to `pages`. The
 /// body and the field mask are the caller's, because they are what decides the SKU.
-pub(crate) fn search_text(work: &Work, body: &serde_json::Value, node: Node, mask: &str, pages: usize, kind: Kind) -> Result<Search> {
+pub(crate) fn search_text(work: &Work, body: &serde_json::Value, node: Option<Node>, mask: &str, pages: usize, kind: Kind) -> Result<Search> {
 	let mut out: Vec<Page> = Vec::new();
 	let mut token: Option<String> = None;
 	while out.len() < pages {
@@ -495,7 +495,7 @@ pub(crate) fn search_text(work: &Work, body: &serde_json::Value, node: Node, mas
 			body["pageToken"] = serde_json::Value::String(t.clone());
 		}
 		body.sort_all_objects(); // the cache's key is this string: a consumer's `serde_json/preserve_order` must not move it
-		let ask = Ask {
+		let ask = Ask::Search {
 			mask: mask.to_owned(),
 			body: serde_json::to_string(&body)?,
 			node,

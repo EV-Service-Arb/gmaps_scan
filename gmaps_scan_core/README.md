@@ -1,14 +1,17 @@
-What every crate of placement and its hosts share, and the model the browser runs. No network, no
+What every crate of gmaps_scan and its hosts share, and the model the browser runs. No network, no
 filesystem; wasm-safe.
 
 - [`Definition`] — a study as its host defines it, an area and a category, addressed by
   [`Definition::id`]: the SHA-256 of its canonical form, which every work dir's `studies/` is keyed
-  by and `a_study_keeps_its_address` pins. [`Ask`] is a [`SEARCH_TEXT`] a study lacks; [`Country`]
+  by and `a_study_keeps_its_address` pins. [`Ask`] is a billed request a study or a scan lacks — a search or a place's details; [`Country`]
   the countries a base is compiled in for.
 - [`Payload`] — the thin waist: everything a study evaluates to, for the overlay to read.
 - [`model`] — what a page makes of a payload: the layers, the reports and the top-N sweep, all off the
   pressure the payload carries. One [`model::Selection`] (tiers, searches, kinds) says which marks are
   shown — the dots, the counts, the age histogram — and moves nothing else.
+
+- [`scan`] — a scan's [`scan::Setup`], what it read ([`scan::Read`]) and every figure of it: the
+  module's doc defines them, and the quadrants' judgment constants sit beside it.
 
 - [`Reproject`] — EPSG:3035 <-> WGS84. Reference points are pinned in its tests; nothing downstream
   is trustworthy without them.

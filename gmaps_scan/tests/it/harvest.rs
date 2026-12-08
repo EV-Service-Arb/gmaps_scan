@@ -50,10 +50,10 @@ fn every_held_ordering_is_read_off_its_request() {
 		raw_m: 600.,
 	};
 	let keep = |body: Value, answer: Value, s: u64| {
-		let ask = Ask {
+		let ask = Ask::Search {
 			mask: String::new(),
 			body: body.to_string(),
-			node,
+			node: Some(node),
 		};
 		held.answer(&ask, answer, UNIX_EPOCH + Duration::from_secs(1_800_000_000 + s));
 	};

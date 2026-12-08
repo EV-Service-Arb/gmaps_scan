@@ -8,6 +8,7 @@ pub mod harvest;
 pub mod lattice;
 pub mod poi;
 pub mod probe;
+pub mod scan;
 pub mod work;
 
 pub use frame::Frame;

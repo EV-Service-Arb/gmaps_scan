@@ -23,7 +23,7 @@ use axum::{
 use eyre::{Result, WrapErr};
 use futures_util::{Stream, stream};
 use gmaps_scan::Work;
-use gmaps_scan_core::{Area, Category, Country, Cover, Definition, Notice, Payload, Reach, Target};
+use gmaps_scan_core::{Area, Category, Country, Cover, Definition, Notice, Payload, Reach};
 use leptos::prelude::*;
 use strum::VariantArray;
 use tokio::{
@@ -42,12 +42,12 @@ type Slot = Arc<tokio::sync::Mutex<Option<axum::body::Bytes>>>;
 type Pulling = Arc<watch::Sender<Option<Progress>>>;
 
 /// A study as the picker names it: a category's label, none for the location on its own, and a
-/// location's or a ranking's.
+/// location's.
 type At = (Option<String>, String);
 
 type Shared = Arc<RwLock<Pool>>;
 /// `categories` is the category axis, each by the label the picker shows; `studied` is every
-/// definition a host kept, whose areas are the location axis and whose targets are the rankings.
+/// definition a host kept, whose areas are the location axis.
 /// `site` is where `wasm-bindgen` put the client, as `pkg/`. `open` opens the page in the default
 /// browser, and the server and the pages on it then end together. `certain`: a run is not
 /// confirmed, and the panel may pull. `old`: how far back is old, and `reach` how far a run goes,
@@ -81,13 +81,6 @@ pub fn serve(
 	for a in areas {
 		pool.area(a);
 	}
-	for d in studied.into_iter().filter(|d| d.target.is_some()) {
-		let category = pool.categories.iter().find(|(_, c)| Some(c) == d.category.as_ref()).map(|(k, _)| k.clone());
-		// a ranking of a category not served is not one this view shows
-		if let Some(k) = category {
-			pool.ranking(k, d);
-		}
-	}
 	eyre::ensure!(!pool.locations.is_empty(), "no location to serve");
 	let (n_categories, n_locations) = (pool.categories.len(), pool.locations.len());
 	let pool: Shared = Arc::new(RwLock::new(pool));
@@ -100,7 +93,6 @@ pub fn serve(
 				serde_json::json!({
 					"categories": p.categories.iter().map(|(k, _)| k).collect::<Vec<_>>(),
 					"locations": p.locations.iter().map(|(l, a)| serde_json::json!({"label": l, "area": a})).collect::<Vec<_>>(),
-					"rankings": p.rankings.iter().map(|(c, l)| serde_json::json!({"category": c, "label": l})).collect::<Vec<_>>(),
 					"countries": Country::VARIANTS,
 					"certain": certain,
 					"old": old,
@@ -111,10 +103,9 @@ pub fn serve(
 		}
 	};
 	let (quoted, ran) = ((pool.clone(), buyer.clone(), ours.clone()), (pool.clone(), works.clone(), buyer, ours.clone()));
-	let (traded, bare_, ranked, made, looked, watched) = (
+	let (traded, bare_, made, looked, watched) = (
 		(pool.clone(), works.clone()),
 		(pool.clone(), works.clone()),
-		(pool.clone(), ours.clone()),
 		(pool.clone(), ours),
 		works.clone(),
 		pool,
@@ -178,20 +169,6 @@ pub fn serve(
 					})
 					.await?;
 					Ok::<_, (StatusCode, String)>(json(payload))
-				}
-			}),
-		)
-		.route(
-			"/rank/{category}/{location}",
-			post(move |UrlPath((c, l)): UrlPath<(String, String)>, headers: HeaderMap, Json(t): Json<Target>| {
-				let (pool, ours) = ranked.clone();
-				async move {
-					ours_only(&ours, &headers)?;
-					let (def, ..) = served(&pool, &(Some(c.clone()), l))?;
-					let def = Definition { target: Some(t), ..def };
-					def.check().map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-					let label = pool.write().expect("no writer panics").ranking(c, def);
-					Ok::<_, (StatusCode, String)>(Json(label))
 				}
 			}),
 		)
@@ -284,14 +261,12 @@ pub fn serve(
 }
 
 /// Every study served, by the labels the picker shows, one slot each, so two tabs asking at once
-/// read the 87 MB archive once between them. Locations and rankings are added as the page makes them.
+/// read the 87 MB archive once between them. Locations are added as the page makes them.
 #[derive(Default)]
 struct Pool {
 	studies: HashMap<At, (Definition, Slot, Pulling)>,
 	categories: Vec<(String, Category)>,
 	locations: Vec<(String, Area)>,
-	/// Each by its category's label and its own.
-	rankings: Vec<At>,
 }
 impl Pool {
 	/// `area` under every category of its country and on its own, by its label; the one it has if it
@@ -315,7 +290,6 @@ impl Pool {
 			let def = Definition {
 				area: area.clone(),
 				category,
-				target: None,
 			};
 			assert!(
 				self.studies.insert((c, label.clone()), (def, Slot::default(), Pulling::default())).is_none(),
@@ -323,26 +297,6 @@ impl Pool {
 			);
 		}
 		self.locations.push((label.clone(), area));
-		label
-	}
-
-	/// A ranking study, under its category's label, by its own; the one it has if it is served already.
-	fn ranking(&mut self, category: String, def: Definition) -> String {
-		let t = def.target.as_ref().expect("a ranking has a target");
-		let location = self
-			.locations
-			.iter()
-			.find(|(_, a)| *a == def.area)
-			.map(|(l, _)| l.clone())
-			.expect("a ranking is over a location served");
-		let mut label = format!("{} · {} km · {location}", t.name, t.radius_km);
-		match self.studies.get(&(Some(category.clone()), label.clone())) {
-			Some((d, ..)) if *d == def => return label,
-			Some(_) => label = format!("{label} @{}", &def.id()[..8]),
-			None => {}
-		}
-		self.studies.insert((Some(category.clone()), label.clone()), (def, Slot::default(), Pulling::default()));
-		self.rankings.push((Some(category), label.clone()));
 		label
 	}
 }
@@ -447,7 +401,6 @@ fn bare(area: &Area) -> Definition {
 	Definition {
 		area: area.clone(),
 		category: None,
-		target: None,
 	}
 }
 

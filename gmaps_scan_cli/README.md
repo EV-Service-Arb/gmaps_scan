@@ -1,10 +1,12 @@
-The binary `gmaps_scan`: the GUI, refit and cross-validate the ranking model,
+The binary `gmaps_scan`: the GUI, a rank scan, refit and cross-validate the ranking model,
 reconnoitre a country. Its [`Held`](gmaps_scan::Held) is the queries cache (settings'
 `queries_cache`, a sqlite file): every Places answer bought, as of when it was fetched. A study run in
-the GUI is bought of Google Places (settings' `places_key`) into it; nothing else buys.
+the GUI, or a scan run with `--buy`, is bought of Google Places (settings' `places_key`) into it;
+nothing else buys.
 
 ```sh
 gmaps_scan view     [-c <category>] --port <p> --site <dir> [-o] # the GUI; --spend-real-quota-i-am-human: a run asks nothing first, the panel pulls and refreshes
+gmaps_scan scan <setup.json> [--buy] [-o <read.json>]         # rank a business over a grid; schema scan
 gmaps_scan fit                                              # refit rank::COEF
 gmaps_scan strength                                         # cross-validate the entrants
 gmaps_scan misc <country> <tally>                           # which towns are worth a study

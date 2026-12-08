@@ -9,14 +9,13 @@
 use std::time::SystemTime;
 
 use eyre::Result;
-use gmaps_scan_core::{Ask, HeldOut, Node};
+use gmaps_scan_core::{Ask, HeldOut, Node, scan::MASK};
 
 use crate::{
 	poi::{self, Ranking, Region},
 	work::{Kind, Work},
 };
 
-pub const MASK: &str = "places.id,nextPageToken";
 /// One page of 20. The partial likelihood scores the top 5 and the page's own tail is the
 /// denominator, so a second page doubles the call count to lengthen a list nobody's choice turns
 /// on — and `SearchTextRequestPerDayPerProject` defaults to 100, which one page per node fits.
@@ -59,7 +58,7 @@ pub enum Asked {
 pub fn cached(work: &Work, plan: &[(Ranking, Node, serde_json::Value)]) -> Result<Vec<Asked>> {
 	plan.iter()
 		.map(|(r, node, body)| {
-			let s = poi::search_text(work, body, *node, MASK, PAGES, Kind::Ordering)?;
+			let s = poi::search_text(work, body, Some(*node), MASK, PAGES, Kind::Ordering)?;
 			Ok(match s.pages.first().filter(|p| p.fresh) {
 				Some(p) => Asked::Held(
 					Ranking {

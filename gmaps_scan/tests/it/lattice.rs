@@ -2,8 +2,8 @@
 //! whatever covers it, a point's is anchored on the point. Over the `testing` fixture.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gmaps_scan::{Region, Work, testing};
-use gmaps_scan_core::{Area, Ask, Country, Cover, Definition, LatLng, Payload, Sampling, Target, payload::PAST};
+use gmaps_scan::{Work, testing};
+use gmaps_scan_core::{Area, Ask, Country, Cover, Definition, LatLng, Payload, Sampling};
 
 use crate::{Answers, Dir, plumber};
 
@@ -73,13 +73,12 @@ fn def(area: Area, traded: bool) -> Definition {
 	Definition {
 		area,
 		category: traded.then(plumber),
-		target: None,
 	}
 }
 
 /// The node an ask stands on or restricts to, by its body.
 fn node_of(p: &Payload, a: &Ask) -> usize {
-	let b: serde_json::Value = serde_json::from_str(&a.body).unwrap();
+	let b: serde_json::Value = serde_json::from_str(a.body()).unwrap();
 	p.sampling
 		.nodes
 		.iter()
@@ -87,7 +86,7 @@ fn node_of(p: &Payload, a: &Ask) -> usize {
 			(c, serde_json::Value::Null) => c["circle"]["center"] == serde_json::json!({"latitude": n.at[0], "longitude": n.at[1]}),
 			(_, r) => r["rectangle"]["low"] == serde_json::json!({"latitude": n.tile.lat[0], "longitude": n.tile.lon[0]}),
 		})
-		.unwrap_or_else(|| panic!("{} is asked from no node of the study", a.body))
+		.unwrap_or_else(|| panic!("{} is asked from no node of the study", a.body()))
 }
 
 /// A city is the place the grid's inhabited cell nearest its point is in.
@@ -191,94 +190,6 @@ fn a_rings_point_stands_on_its_centre_and_on_rings_a_step_apart() {
 	}
 }
 
-/// A ranking over a point on rings stands on rings about its target, not about the point, out to its
-/// radius, and asks from each of those nodes.
-#[test]
-fn a_ranking_over_rings_is_centred_on_its_target() {
-	let f = Fixture::new("rings_target");
-	let at = LatLng { lat: 45.7822345, lng: 3.0732345 };
-	let ranking = Definition {
-		target: Some(Target {
-			place_id: "me".into(),
-			name: "Plomberie Moi".into(),
-			at,
-			radius_km: 1,
-		}),
-		..def(sampled(testing::CENTER, Sampling::Rings), true)
-	};
-	let asks = f.asks(&ranking);
-	let p = f.build(&ranking);
-	assert_eq!(p.center, [at.lat, at.lng]);
-	assert!(p.sampling.nodes.iter().any(|n| n.at == [at.lat, at.lng]), "no node at the target");
-	let ks = rings_about(&p, at);
-	assert!(ks.iter().all(|&k| k as f64 * p.sampling.step_m <= 1000.), "{ks:?}");
-	assert!(ks.contains(&1), "{ks:?}");
-	assert_eq!(asks.len(), p.sampling.nodes.len(), "one term, one search a node");
-	for a in &asks {
-		node_of(&p, a);
-	}
-}
-
-/// A ranking asks only from its nodes, as the probe does — ids only, one page, the lattice's bias —
-/// and reads its target's place on each page: what is past the page is 20+, and what is not held
-/// is nothing. Those orderings are the probe's, so a fit harvests them.
-#[test]
-fn a_target_study_reads_rank_per_node_from_held_probe_orderings() {
-	let f = Fixture::new("target");
-	let ranking = Definition {
-		target: Some(Target {
-			place_id: "me".into(),
-			name: "Plomberie Moi".into(),
-			at: testing::CENTER,
-			radius_km: 1,
-		}),
-		..def(point(testing::CENTER), true)
-	};
-	let asks = f.asks(&ranking);
-	assert!(asks.len() > 2, "{asks:?}");
-	for a in &asks {
-		assert_eq!(a.mask, "places.id,nextPageToken", "a ranking asks ids only");
-		assert!(a.body.contains("locationBias"), "{}", a.body);
-		assert!(!a.body.contains("locationRestriction"), "{}", a.body);
-	}
-	let lacking = f.build(&ranking);
-	assert_eq!(lacking.notice.as_ref().and_then(|n| n.missing), Some(asks.len()));
-	assert_eq!(lacking.sampling.nodes.len(), asks.len(), "one term, one search a node");
-
-	let then = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-	f.held.answer(&asks[0], serde_json::json!({"places": [{"id": "other"}, {"id": "me"}]}), then);
-	f.held.answer(&asks[1], serde_json::json!({"places": [{"id": "other"}]}), SystemTime::now());
-	let p = f.build(&ranking);
-	let (n0, n1) = (node_of(&p, &asks[0]), node_of(&p, &asks[1]));
-	let rank = p.rank.as_ref().expect("a ranking study carries its ranks");
-	assert_eq!(rank.place_id, "me");
-	for (n, r) in rank.ranks[0].iter().enumerate() {
-		let want = match n {
-			_ if n == n0 => Some(2),
-			_ if n == n1 => Some(PAST),
-			_ => None,
-		};
-		assert_eq!(*r, want, "node {n}");
-	}
-	let s = rank.summary(None);
-	assert_eq!((s.arp, s.atrp, s.top3), (Some(2.), Some(11.5), Some(0.5)));
-	let held = p.sampling.held.as_ref().expect("a ranking reports what it holds");
-	assert_eq!((held[n0].asks, held[n0].held, held[n0].oldest_s), (1, 1, Some(1_800_000_000)));
-	assert_eq!(held.iter().map(|h| h.held).sum::<usize>(), 2);
-
-	let around = Area::Point {
-		slug: "around".into(),
-		country: Country::FR,
-		center: testing::CENTER,
-		radius_m: 1500.,
-		sampling: Sampling::Lattice,
-	};
-	let e = gmaps_scan::harvest(&[around], &f.work()).unwrap();
-	let from: Vec<Region> = e.iter().flat_map(|e| &e.rankings).map(|r| r.from).collect();
-	let at = p.sampling.nodes[n0].at;
-	assert!(from.iter().any(|r| matches!(r, Region::Node(a, b) if *a == at && *b == p.sampling.bias_m)), "{from:?}");
-}
-
 /// A node within a twentieth of a step of one an answer is held from is that one: a study of a point
 /// nudged by less asks from the held node, to the byte, and buys nothing it stands on twice.
 #[test]
@@ -323,7 +234,7 @@ fn a_node_within_a_twentieth_of_a_step_of_a_held_one_is_that_one() {
 	assert!(same > 4, "{same} of {} nodes are the held lattice's", p.sampling.nodes.len());
 	for a in &asks {
 		let n = &p.sampling.nodes[node_of(&p, a)];
-		assert!(!held.sampling.nodes.iter().any(|h| h.at == n.at), "{} is held, and asked again", a.body);
+		assert!(!held.sampling.nodes.iter().any(|h| h.at == n.at), "{} is held, and asked again", a.body());
 	}
 }
 
