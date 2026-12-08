@@ -28,7 +28,7 @@
 #[cfg(feature = "ssr")]
 use std::path::PathBuf;
 
-use ev_lib::uikit_leptos::{Button, ButtonVariant, Command, CommandEmpty, CommandInput, CommandItem, CommandList};
+use ev_lib::uikit_leptos::{Button, ButtonVariant, Command, CommandEmpty, CommandInput, CommandItem, CommandList, Popover, PopoverContent, PopoverTrigger};
 use gmaps_scan_core::{Area, Cover, Definition, rank::fold};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,7 @@ const KM: [f64; 9] = [1., 2., 3., 5., 8., 13., 20., 30., 50.];
 
 /// The picker's frame. Tailwind over the kit's tokens, like the `Command`s inside it; `map.css` does
 /// not reach in.
-const PICKER: &str = "absolute top-12 left-1/2 z-9 flex -translate-x-1/2 items-start gap-2 rounded-lg border border-border bg-background p-2 text-ink shadow-lg";
+const PICKER: &str = "absolute inset-x-0 top-12 z-9 mx-auto flex w-fit items-end gap-2 rounded-lg border border-border bg-background p-2 text-ink shadow-lg";
 
 /// Which set the picker is filtering, and so how many fields it puts up.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -181,8 +181,8 @@ pub fn TabBar(state: State) -> impl IntoView {
 	}
 }
 
-/// `Pool::Study` is one uikit `Command` per axis and a Load: each field filters and picks on its own,
-/// and only Load spends the pair. `Pool::Open` is one `Command` whose pick is the switch. `Escape`
+/// `Pool::Study` is one [`Field`] per axis and a Load: each field filters and picks on its own, and
+/// only Load spends the pair. `Pool::Open` is one `Command` whose pick is the switch. `Escape`
 /// is `map::key`'s, which the field lets through.
 #[component]
 pub fn Picker(state: State, pool: Pool) -> impl IntoView {
@@ -207,6 +207,8 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 			let trade = RwSignal::new(t);
 			let (site, radius) = (RwSignal::new(shown.clone()), RwSignal::new(shown.as_ref().map(cover)));
 			let tried = RwSignal::new(false);
+			// the category field opens with the picker, so typing goes to it
+			let (what, place) = (RwSignal::new(true), RwSignal::new(false));
 			let spend = move |run: bool| match (trade.get_untracked(), site.get_untracked(), radius.get_untracked()) {
 				(Some(trade), Some(site), Some(radius)) => {
 					state.picker.set(None);
@@ -226,93 +228,89 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 			};
 			view! {
 				<div id="picker" class=PICKER node_ref=root>
-					<Command class="w-64 border border-border">
-						<CommandInput
-							placeholder="what is being sold"
-							invalid=Signal::derive(move || tried.get() && trade.with(Option::is_none))
-						/>
-						<CommandList>
-							<CommandEmpty>"no such category"</CommandEmpty>
-							{move || {
-								state
-									.categories
-									.get()
-									.into_iter()
-									.map(Some)
-									.chain([None])
-									.map(|t| {
-										let name = match &t {
-											Some(t) => t.clone(),
-											None => NO_TRADE.to_owned(),
-										};
-										let at = t.clone();
-										view! {
-											<Pick
-												name
-												picked=Signal::derive(move || trade.with(|p| p.as_ref() == Some(&at)))
-												on_select=Callback::new(move |_| trade.set(Some(t.clone())))
-											/>
-										}
-									})
-									.collect_view()
-							}}
-						</CommandList>
-					</Command>
-					<Command class="w-64 border border-border">
-						<CommandInput
-							placeholder="and where"
-							invalid=Signal::derive(move || tried.get() && site.with(Option::is_none))
-						/>
-						<CommandList>
-							<CommandEmpty>"no such location"</CommandEmpty>
-							{move || {
-								let all = sites();
-								all
-									.iter()
-									.map(|a| {
-										let slug = a.slug();
-										let name = match all.iter().filter(|o| o.slug() == slug).count() {
-											1 => slug.to_owned(),
-											_ => {
-												format!(
-													"{slug} @{}",
-													&Definition {
-														area: a.clone(),
-														category: None,
-													}
-														.id()[..8],
-												)
-											}
-										};
-										let (at, a) = (a.clone(), a.clone());
-										view! {
-											<Pick
-												name
-												picked=Signal::derive(move || {
-													site.with(|p| p.as_ref().is_some_and(|p| same_site(p, &at)))
-												})
-												on_select=Callback::new(move |_| {
-													if radius.get_untracked().and_then(|r| framed(&a, r)).is_none() {
-														radius.set(Some(cover(&a)));
-													}
-													site.set(Some(a.clone()));
-												})
-											/>
-										}
-									})
-									.collect_view()
-							}}
-							<CommandItem
-								value=NEW_AREA.to_owned()
-								on_select=Callback::new(move |_| {
-									state.picker.set(None);
-									state.area_form.set(true);
+					<Field
+						placeholder="what is being sold"
+						empty="no such category"
+						open=what
+						shown=Signal::derive(move || {
+							trade.get().map(|t| t.unwrap_or_else(|| NO_TRADE.to_owned()))
+						})
+						invalid=Signal::derive(move || tried.get() && trade.with(Option::is_none))
+					>
+						{move || {
+							state
+								.categories
+								.get()
+								.into_iter()
+								.map(Some)
+								.chain([None])
+								.map(|t| {
+									let name = match &t {
+										Some(t) => t.clone(),
+										None => NO_TRADE.to_owned(),
+									};
+									let at = t.clone();
+									view! {
+										<Pick
+											name
+											picked=Signal::derive(move || trade.with(|p| p.as_ref() == Some(&at)))
+											on_select=Callback::new(move |_| {
+												trade.set(Some(t.clone()));
+												what.set(false);
+												if site.with_untracked(Option::is_none) {
+													place.set(true);
+												}
+											})
+										/>
+									}
 								})
-							>
-								<span class="truncate">{NEW_AREA}</span>
-							</CommandItem>
-						</CommandList>
-					</Command>
+								.collect_view()
+						}}
+					</Field>
+					<Field
+						placeholder="and where"
+						empty="no such location"
+						open=place
+						shown=Signal::derive(move || site.get().map(|a| label(&sites(), &a)))
+						invalid=Signal::derive(move || tried.get() && site.with(Option::is_none))
+					>
+						{move || {
+							let all = sites();
+							all
+								.iter()
+								.map(|a| {
+									let (at, a) = (a.clone(), a.clone());
+									view! {
+										<Pick
+											name=label(&all, &a)
+											picked=Signal::derive(move || {
+												site.with(|p| p.as_ref().is_some_and(|p| same_site(p, &at)))
+											})
+											on_select=Callback::new(move |_| {
+												if radius.get_untracked().and_then(|r| framed(&a, r)).is_none() {
+													radius.set(Some(cover(&a)));
+												}
+												site.set(Some(a.clone()));
+												place.set(false);
+												if trade.with_untracked(Option::is_none) {
+													what.set(true);
+												}
+											})
+										/>
+									}
+								})
+								.collect_view()
+						}}
+						<CommandItem
+							value=NEW_AREA.to_owned()
+							on_select=Callback::new(move |_| {
+								state.picker.set(None);
+								state.area_form.set(true);
+							})
+						>
+							<span class="truncate">{NEW_AREA}</span>
+						</CommandItem>
+					</Field>
 					<div class="row reach">
 						<label title="the circle the study frames: a city's Core or Hull, or a radius about its centre">
 							"radius"
@@ -680,6 +678,15 @@ fn same_site(a: &Area, b: &Area) -> bool {
 	}
 }
 
+/// A site's row: its slug, with its id where another site of `all` shares the slug.
+fn label(all: &[Area], a: &Area) -> String {
+	let slug = a.slug();
+	match all.iter().filter(|o| o.slug() == slug).count() {
+		1 => slug.to_owned(),
+		_ => format!("{slug} @{}", &Definition { area: a.clone(), category: None }.id()[..8],),
+	}
+}
+
 /// The circle `a` frames, as a city's cover.
 fn cover(a: &Area) -> Cover {
 	match a {
@@ -711,6 +718,71 @@ fn path() -> Result<PathBuf, ServerFnError> {
 	xdg::BaseDirectories::with_prefix("gmaps_scan")
 		.place_config_file("keys.json")
 		.map_err(|e| ServerFnError::new(format!("placing the key file: {e}")))
+}
+
+/// A combobox: the pick reads on the field, and the list opens under it, filtered by what is typed,
+/// until a pick or Escape closes it.
+#[component]
+fn Field(placeholder: &'static str, empty: &'static str, open: RwSignal<bool>, shown: Signal<Option<String>>, invalid: Signal<bool>, children: ChildrenFn) -> impl IntoView {
+	let (body, children) = (NodeRef::<leptos::html::Div>::new(), StoredValue::new(children));
+	Effect::new(move |_| {
+		use leptos::wasm_bindgen::JsCast;
+		if let Some(el) = body.get() {
+			el.query_selector("input")
+				.expect("a valid selector")
+				.expect("the list is under a search")
+				.unchecked_into::<leptos::web_sys::HtmlElement>()
+				.focus()
+				.expect("the search takes focus");
+		}
+	});
+	view! {
+		<div data-invalid=move || invalid.get().to_string()>
+			<Popover
+				open=Signal::derive(move || open.get())
+				on_open_change=Callback::new(move |o| open.set(o))
+			>
+				<PopoverTrigger class="flex h-(--control-h-md) w-64 items-center justify-between gap-2 rounded-control border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 in-data-[invalid=true]:border-accent-error">
+					{move || match shown.get() {
+						Some(n) => {
+							view! {
+								<span class="truncate" title=n.clone()>
+									{n.clone()}
+								</span>
+							}
+								.into_any()
+						}
+						None => view! { <span class="truncate text-ink-soft">{placeholder}</span> }.into_any(),
+					}}
+					<svg
+						xmlns="http://www.w3.org/2000/svg"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						class="size-4 shrink-0 text-ink-soft"
+						aria-hidden="true"
+					>
+						<path d="m7 15 5 5 5-5"></path>
+						<path d="m7 9 5-5 5 5"></path>
+					</svg>
+				</PopoverTrigger>
+				<PopoverContent align="start" class="mt-1 w-64 p-0">
+					<div node_ref=body>
+						<Command>
+							<CommandInput placeholder="search" />
+							<CommandList>
+								<CommandEmpty>{empty}</CommandEmpty>
+								{children.with_value(|c| c())}
+							</CommandList>
+						</Command>
+					</div>
+				</PopoverContent>
+			</Popover>
+		</div>
+	}
 }
 
 /// A row that stays marked once picked, whatever the query does after.

@@ -83,10 +83,15 @@ async function main() {
     }
     throw new Error(`${what} never happened; banner: ${await evaluate("document.querySelector('#banner')?.innerText ?? null")}`);
   };
-  // one uikit `Command` per axis
-  const items = n => `[...document.querySelectorAll('#picker [data-slot=command]')[${n}].querySelectorAll('[data-slot=command-item]')]`;
-  const pick = (n, start) => evaluate(`(() => { const i = ${items(n)}.find(i => i.textContent.startsWith(${JSON.stringify(start)}));
-    if (!i) throw new Error('no row starts with ' + ${JSON.stringify(start)}); i.click(); return i.textContent; })()`);
+  // one combobox per axis: its list opens under it, and a pick closes it and reads on the field
+  const pick = (n, start) => evaluate(`(async () => { const f = document.querySelectorAll('#picker [data-slot=popover-trigger]')[${n}];
+    if (f.getAttribute('aria-expanded') !== 'true') { f.click(); await new Promise(r => setTimeout(r, 100)); }
+    const i = [...f.parentElement.querySelectorAll('[data-slot=command-item]')].find(i => i.textContent.startsWith(${JSON.stringify(start)}));
+    if (!i) throw new Error('no row starts with ' + ${JSON.stringify(start)}); i.click();
+    await new Promise(r => setTimeout(r, 100));
+    if (!document.querySelector('#picker')) return i.textContent;
+    if (f.getAttribute('aria-expanded') !== 'false' || !f.textContent.startsWith(${JSON.stringify(start)})) throw new Error('a pick reads on its field, its list shut: ' + f.textContent);
+    return f.textContent; })()`);
 
   const radius = () => evaluate("(e => { e.value = " + JSON.stringify(RADIUS) + "; if (e.value !== " + JSON.stringify(RADIUS) + ") throw new Error('no radius ' + " + JSON.stringify(RADIUS) + "); e.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector('#radius'))");
   const say = (el, v) => evaluate("(e => { e.value = " + JSON.stringify(v) + "; e.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('" + el + "'))");
@@ -115,6 +120,7 @@ async function main() {
     await until("!!document.querySelector('#picker')", "the picker again", 20);
     log("picked:", await pick(0, CATEGORY), "×", await pick(1, LOCATION));
     await radius();
+    fs.writeFileSync("target/smoke/picker.png", Buffer.from((await send("Page.captureScreenshot")).result.data, "base64"));
     await evaluate("document.querySelector('#picker [data-slot=button]').click()");
   } else {
     log("picked:", await pick(0, CATEGORY), "×", await pick(1, LOCATION));
