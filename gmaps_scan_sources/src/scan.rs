@@ -40,9 +40,14 @@ pub struct Lacking {
 	pub cell: Option<(usize, usize)>,
 }
 
+/// Each search of `setup` whole since the scan began.
+pub fn cells(setup: &Setup, work: &Work) -> Result<Cells> {
+	Ok(walk(setup, work)?.0)
+}
+
 /// What `setup` holds: each search whole since the scan began, and the details held of the places they name.
 pub fn read(setup: &Setup, work: &Work) -> Result<Read> {
-	let (cells, _) = walk(setup, work)?;
+	let cells = cells(setup, work)?;
 	Ok(Read {
 		setup: setup.clone(),
 		places: places(setup, &cells, work)?,
