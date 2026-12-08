@@ -187,6 +187,7 @@ impl Setup {
 
 /// The business a scan follows.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[schemars(rename = "ScanTarget")]
 #[serde(deny_unknown_fields)]
 pub struct Target {
 	/// Places' id.
@@ -207,6 +208,7 @@ pub enum Shape {
 /// Where the orderings come from. Every scan names its own, and no two of different sources are read
 /// as one.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[schemars(rename = "ScanSource")]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Source {
 	/// Places Text Search with a `locationBias` circle at the point: the Places API's ordering, which
@@ -256,6 +258,7 @@ pub struct Answer {
 
 /// A place as a rival's card reads it.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[schemars(rename = "ScanPlace")]
 pub struct Place {
 	pub id: String,
 	pub name: String,
