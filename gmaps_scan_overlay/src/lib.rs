@@ -259,6 +259,19 @@ impl Overlay {
 			.collect()
 	}
 
+	/// The shown study's demand under each point (`at`: lat, lng, lat, lng, …), as a percentile among its
+	/// cells; none without a study of a trade with a demand shown, or where a point is off its cells.
+	pub fn demand_at(&self, at: Vec<f64>) -> Option<Vec<f64>> {
+		let inner = self.inner.borrow();
+		let m = inner.model.as_ref()?;
+		let demand = m.traded()?.demand()?;
+		let mut sorted = demand.to_vec();
+		sorted.sort_by(f64::total_cmp);
+		at.chunks_exact(2)
+			.map(|c| m.cell_at([c[0], c[1]], false).map(|i| sorted.partition_point(|v| *v <= demand[i]) as f64 / sorted.len() as f64 * 100.))
+			.collect()
+	}
+
 	pub fn competitors(&self, on: bool) {
 		run(&self.inner, |i| {
 			i.dots = on;
