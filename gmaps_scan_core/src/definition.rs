@@ -429,6 +429,7 @@ pub enum Country {
 
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[schemars(rename = "Coordinates")]
 pub struct LatLng {
 	pub lat: f64,
 	pub lng: f64,
