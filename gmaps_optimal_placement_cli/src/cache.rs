@@ -6,7 +6,7 @@ use std::{
 };
 
 use eyre::{Result, WrapErr};
-use gmaps_optimal_placement::Held;
+use gmaps_optimal_placement::{Answered, Held};
 use gmaps_optimal_placement_core::{Ask, Node, grid::Bbox};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -67,6 +67,21 @@ impl Held for Cache {
 			))
 		})
 		.transpose()
+	}
+
+	fn every(&self) -> Result<Vec<Answered>> {
+		let mut q = self.0.prepare_cached("SELECT body, answer, fetched_us FROM answers")?;
+		let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+		rows.map(|row| {
+			let (body, answer, us) = row.wrap_err("reading the queries cache")?;
+			let us = u64::try_from(us).wrap_err_with(|| format!("{body} was fetched before 1970: {us} µs"))?;
+			Ok(Answered {
+				answer: serde_json::from_str(&answer).wrap_err_with(|| format!("the answer kept for {body} is not JSON"))?,
+				body,
+				at: SystemTime::UNIX_EPOCH + Duration::from_micros(us),
+			})
+		})
+		.collect()
 	}
 
 	fn nodes(&self, within: Bbox) -> Result<Vec<Node>> {

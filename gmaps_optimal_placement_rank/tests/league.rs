@@ -3,10 +3,7 @@
 //! A cross-validation harness that silently trains on its own test set still produces a plausible
 //! table, and nothing downstream would notice. `FLAT`'s held-out likelihood has a closed form — the
 //! uniform answer — so it pins the harness rather than restating it.
-use gmaps_optimal_placement_core::{
-	payload::Poi,
-	rank::{K, N},
-};
+use gmaps_optimal_placement_core::rank::{K, N, Shop};
 use gmaps_optimal_placement_rank::{Linear, Observed, Strategy, cv, fit};
 use gmaps_optimal_placement_sources::{Ranking, Region};
 
@@ -21,32 +18,25 @@ fn places() -> Vec<String> {
 	vec!["Clermont-Ferrand".to_owned(), "Riom".to_owned()]
 }
 
-fn pois() -> Vec<Poi> {
+fn shops() -> Vec<Shop> {
 	(0..BIZ)
-		.map(|i| Poi {
+		.map(|i| Shop {
 			id: format!("p{i}"),
 			// every third carries the city in its name, which is the only thing `place_token` reads
 			name: format!("{} {} {i}", HEADS[i % HEADS.len()], if i % 3 == 0 { "Clermont" } else { "Sarl" }),
-			addr: String::new(),
 			lat: 45.75 + (i % 4) as f64 * 0.012,
 			lng: 3.08 + i.div_euclid(4) as f64 * 0.015,
 			rating: (i % 7 != 0).then_some(3.2 + (i % 9) as f64 * 0.2),
 			n_rev: (i * 7 % 40) as f64 * 3.,
-			kind: String::new(),
-			kind_label: String::new(),
-			web: String::new(),
-			tel: String::new(),
-			tier: "t".to_owned(),
-			fetched_s: 0,
 		})
 		.collect()
 }
 
 /// Plackett–Luce by the Gumbel-max trick: one draw per business, the whole list sorted by
 /// `score + gumbel`, which is exactly sampling the ordering without replacement.
-fn corpus(pois: &[Poi]) -> Vec<Ranking> {
+fn corpus(shops: &[Shop]) -> Vec<Ranking> {
 	// the same shrinkage target `Observed` will settle on, or the rating feature is not the one drawn
-	let rated: Vec<f64> = pois.iter().filter_map(|p| p.rating).collect();
+	let rated: Vec<f64> = shops.iter().filter_map(|p| p.rating).collect();
 	let feats = gmaps_optimal_placement_core::rank::Feats::try_new(rated.iter().sum::<f64>() / rated.len() as f64, &places()).unwrap();
 	let mut seed = 0x2545_f491_4f6c_dd1du64;
 	let mut next = || {
@@ -59,7 +49,7 @@ fn corpus(pois: &[Poi]) -> Vec<Ranking> {
 	for n in 0..NODES {
 		let at = [45.74 + (n % 9) as f64 * 0.008, 3.06 + n.div_euclid(9) as f64 * 0.008];
 		for term in TERMS {
-			let mut keyed: Vec<(f64, &Poi)> = pois
+			let mut keyed: Vec<(f64, &Shop)> = shops
 				.iter()
 				.map(|p| {
 					let x = feats.at(&(p.into()), term, Some(at));
@@ -80,8 +70,8 @@ fn corpus(pois: &[Poi]) -> Vec<Ranking> {
 
 #[test]
 fn the_table_earns_its_numbers() {
-	let pois = pois();
-	let observed = Observed::try_new(pois.clone(), places(), &corpus(&pois)).unwrap();
+	let shops = shops();
+	let observed = Observed::try_new(shops.clone(), places(), &corpus(&shops)).unwrap();
 	let all = observed.orderings();
 	assert_eq!(all.len(), NODES * TERMS.len());
 

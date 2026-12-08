@@ -6,7 +6,7 @@ mod tiers;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::SystemTime};
 
 use gmaps_optimal_placement_core::{Ask, Node, Reach, grid::Bbox};
-use gmaps_optimal_placement_sources::Held;
+use gmaps_optimal_placement_sources::{Answered, Held};
 
 /// The sweep as it was before a pull could choose: every page, the lattice's own step.
 const WHOLE: Reach = Reach { depth: None, precision: 0 };
@@ -22,6 +22,10 @@ impl Answers {
 impl Held for Answers {
 	fn held(&self, ask: &Ask) -> eyre::Result<Option<(serde_json::Value, SystemTime)>> {
 		Ok(self.0.borrow().get(&ask.body).map(|(a, _)| (a.clone(), SystemTime::now())))
+	}
+
+	fn every(&self) -> eyre::Result<Vec<Answered>> {
+		unreachable!("the sources' tests read what a study asks, never every answer")
 	}
 
 	fn nodes(&self, within: Bbox) -> eyre::Result<Vec<Node>> {

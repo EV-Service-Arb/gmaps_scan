@@ -61,8 +61,19 @@ pub struct Aged {
 pub trait Held {
 	/// The answer held for `ask`, and when it was fetched.
 	fn held(&self, ask: &Ask) -> Result<Option<(serde_json::Value, SystemTime)>>;
+	/// Every version held of every answer, each superseded one included: what a fit harvests.
+	// shortcut: the whole cache in memory at once; a visitor when it outgrows that
+	fn every(&self) -> Result<Vec<Answered>>;
 	/// The nodes held answers were asked from, inside `within`.
 	fn nodes(&self, within: Bbox) -> Result<Vec<Node>>;
+}
+
+/// One version of a held answer: the body it was asked with, as an [`Ask`]'s.
+#[derive(Clone, Debug)]
+pub struct Answered {
+	pub body: String,
+	pub answer: serde_json::Value,
+	pub at: SystemTime,
 }
 
 pub struct Work {
@@ -192,6 +203,10 @@ impl Work {
 
 	pub(crate) fn nodes(&self, within: Bbox) -> Result<Vec<Node>> {
 		self.held.nodes(within)
+	}
+
+	pub(crate) fn every(&self) -> Result<Vec<Answered>> {
+		self.held.every()
 	}
 
 	/// A cached GET, and when the answer was written.

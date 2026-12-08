@@ -439,6 +439,10 @@ mod tests {
 		fn nodes(&self, _: Bbox) -> Result<Vec<Node>> {
 			Ok(self.0.clone())
 		}
+
+		fn every(&self) -> Result<Vec<crate::Answered>> {
+			unreachable!("a lattice reads no answer")
+		}
 	}
 
 	/// A raw step that rounds to 600 m is at the 500 m of a held lattice whose raw step rounded the

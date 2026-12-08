@@ -53,6 +53,29 @@ pub struct Biz<'a> {
 	pub lng: f64,
 }
 
+/// A business as a fit reads one, owned.
+#[derive(Clone, Debug)]
+pub struct Shop {
+	pub id: String,
+	pub name: String,
+	pub n_rev: f64,
+	pub rating: Option<f64>,
+	pub lat: f64,
+	pub lng: f64,
+}
+
+impl<'a> From<&'a Shop> for Biz<'a> {
+	fn from(s: &'a Shop) -> Self {
+		Self {
+			name: &s.name,
+			n_rev: s.n_rev,
+			rating: s.rating,
+			lat: s.lat,
+			lng: s.lng,
+		}
+	}
+}
+
 impl<'a> From<&'a Poi> for Biz<'a> {
 	fn from(p: &'a Poi) -> Self {
 		Self {

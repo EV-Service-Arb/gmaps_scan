@@ -3,10 +3,7 @@
 pub mod fit;
 
 use eyre::{Result, ensure};
-use gmaps_optimal_placement_core::{
-	payload::Poi,
-	rank::{Biz, DIST, Feats, K, N, NAMES, REV},
-};
+use gmaps_optimal_placement_core::rank::{Biz, DIST, Feats, K, N, NAMES, REV, Shop};
 use gmaps_optimal_placement_sources::{Ranking, Region};
 use indexmap::IndexMap;
 
@@ -236,7 +233,7 @@ impl League {
 /// The orderings on disk, turned into choice sets. Every entrant reads the same ones: who *could*
 /// have been returned is a property of the search, not of the model that scores it.
 pub struct Observed {
-	pub pois: Vec<Poi>,
+	pub shops: Vec<Shop>,
 	/// Administrative labels in the study's frame, for [`Feats`].
 	pub places: Vec<String>,
 	/// This study's own feature context. Pooling across studies is [`pooled`].
@@ -246,9 +243,9 @@ pub struct Observed {
 	sets: Vec<Set>,
 }
 impl Observed {
-	pub fn try_new(pois: Vec<Poi>, places: Vec<String>, rankings: &[Ranking]) -> Result<Self> {
-		let feats = feats(&places, &pois)?;
-		let by_id: IndexMap<&str, usize> = pois.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
+	pub fn try_new(shops: Vec<Shop>, places: Vec<String>, rankings: &[Ranking]) -> Result<Self> {
+		let feats = feats(&places, &shops)?;
+		let by_id: IndexMap<&str, usize> = shops.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
 		// attributes join by id, so a result the inventory dropped cannot be scored and leaves the set
 		let known = |ids: &[String]| -> Vec<usize> {
 			let mut out: Vec<usize> = Vec::new();
@@ -282,7 +279,7 @@ impl Observed {
 				Region::Tile(_) => None,
 				Region::Node(at, _) => Some(at),
 			};
-			let km = |i: usize| feats.at(&Biz::from(&pois[i]), &r.term, node)[DIST];
+			let km = |i: usize| feats.at(&Biz::from(&shops[i]), &r.term, node)[DIST];
 			let far = seen.iter().map(|&i| km(i)).fold(0., f64::max);
 			if node.is_some() {
 				reach = (reach.0.min(seen.iter().map(|&i| km(i)).fold(f64::MAX, f64::min)), reach.1.max(far));
@@ -291,7 +288,7 @@ impl Observed {
 			let mut idx = seen.clone();
 			for &i in pool[r.term.as_str()].iter().filter(|i| !seen.contains(i)) {
 				let reachable = match r.from {
-					Region::Tile(b) => (b.lat[0]..=b.lat[1]).contains(&pois[i].lat) && (b.lon[0]..=b.lon[1]).contains(&pois[i].lng),
+					Region::Tile(b) => (b.lat[0]..=b.lat[1]).contains(&shops[i].lat) && (b.lon[0]..=b.lon[1]).contains(&shops[i].lng),
 					Region::Node(..) => km(i) <= REACH * far,
 				};
 				if reachable {
@@ -306,7 +303,7 @@ impl Observed {
 			});
 		}
 		ensure!(!sets.is_empty(), "no ordering carried two businesses the inventory knows");
-		Ok(Self { pois, places, feats, reach, sets })
+		Ok(Self { shops, places, feats, reach, sets })
 	}
 
 	pub fn orderings(&self) -> Vec<Ordering<'_>> {
@@ -315,7 +312,7 @@ impl Observed {
 			.map(|s| Ordering {
 				term: &s.term,
 				from: s.from,
-				biz: s.idx.iter().map(|&i| Biz::from(&self.pois[i])).collect(),
+				biz: s.idx.iter().map(|&i| Biz::from(&self.shops[i])).collect(),
 				ranked: s.ranked,
 			})
 			.collect()
@@ -325,9 +322,9 @@ impl Observed {
 /// One feature context over several studies. How Google ranks is one mechanism, so the evidence
 /// pools; the shrinkage target and the place list have to pool with it.
 pub fn pooled(studies: &[Observed]) -> Result<Feats> {
-	let pois: Vec<&Poi> = studies.iter().flat_map(|o| o.pois.iter()).collect();
+	let shops: Vec<&Shop> = studies.iter().flat_map(|o| o.shops.iter()).collect();
 	let places: Vec<String> = studies.iter().flat_map(|o| o.places.iter().cloned()).collect();
-	let rated: Vec<f64> = pois.iter().filter_map(|p| p.rating).collect();
+	let rated: Vec<f64> = shops.iter().filter_map(|p| p.rating).collect();
 	ensure!(!rated.is_empty(), "no competitor carries a rating, so there is nothing to shrink towards");
 	Feats::try_new(rated.iter().sum::<f64>() / rated.len() as f64, &places)
 }
@@ -344,7 +341,7 @@ impl Strength for Fitted {
 	}
 }
 
-/// One choice set, as positions into [`Observed::pois`] with the ranked ones first and in order.
+/// One choice set, as positions into [`Observed::shops`] with the ranked ones first and in order.
 struct Set {
 	term: String,
 	from: Region,
@@ -352,8 +349,8 @@ struct Set {
 	ranked: usize,
 }
 
-fn feats(places: &[String], pois: &[Poi]) -> Result<Feats> {
-	let rated: Vec<f64> = pois.iter().filter_map(|p| p.rating).collect();
+fn feats(places: &[String], shops: &[Shop]) -> Result<Feats> {
+	let rated: Vec<f64> = shops.iter().filter_map(|p| p.rating).collect();
 	ensure!(!rated.is_empty(), "no competitor carries a rating, so there is nothing to shrink towards");
 	Feats::try_new(rated.iter().sum::<f64>() / rated.len() as f64, places)
 }

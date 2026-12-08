@@ -269,8 +269,16 @@ fn a_target_study_reads_rank_per_node_from_held_probe_orderings() {
 	assert_eq!((held[n0].asks, held[n0].held, held[n0].oldest_s), (1, 1, Some(1_800_000_000)));
 	assert_eq!(held.iter().map(|h| h.held).sum::<usize>(), 2);
 
-	let e = gmaps_optimal_placement::load(&ranking).unwrap().observations(&f.work()).unwrap().expect("two orderings are held");
-	let from: Vec<Region> = e.rankings.iter().map(|r| r.from).collect();
+	let around = Area::Point {
+		slug: "around".into(),
+		country: Country::FR,
+		center: testing::CENTER,
+		radius_m: 1500.,
+		sampling: Sampling::Lattice,
+		step_m: None,
+	};
+	let e = gmaps_optimal_placement::harvest(&[around], &f.work()).unwrap();
+	let from: Vec<Region> = e.iter().flat_map(|e| &e.rankings).map(|r| r.from).collect();
 	let at = p.sampling.nodes[n0].at;
 	assert!(from.iter().any(|r| matches!(r, Region::Node(a, b) if *a == at && *b == p.sampling.bias_m)), "{from:?}");
 }

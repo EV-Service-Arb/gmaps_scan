@@ -30,20 +30,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-	/// Refit the ranking model over every ordering in the work dir, and print the table that goes
-	/// into `gmaps_optimal_placement_core::rank::COEF`. How Google ranks is one mechanism, so this takes the
-	/// whole product and reads whatever each pairing has already collected
-	Fit {
-		#[command(flatten)]
-		of: Categories,
-	},
+	/// Refit the ranking model over every ordering the queries cache holds inside an area the work dir
+	/// studied, and print the table that goes into `gmaps_optimal_placement_core::rank::COEF`
+	Fit,
 	/// Which scoring model earns the map: every entrant cross-validated over the same orderings, held
-	/// out by the region each was asked from. Reads the work dir only, so it costs nothing. `fit`
+	/// out by the region each was asked from. Reads what is held only, so it costs nothing. `fit`
 	/// produces the constant; this produces the argument for which constant
-	Strength {
-		#[command(flatten)]
-		of: Categories,
-	},
+	Strength,
 	/// Which towns in a country are worth a study: something the cadastre draws, counted per
 	/// administrative unit and divided by whatever the statistical grid publishes, as one HTML map
 	Misc {
@@ -119,13 +112,13 @@ fn main() -> Result<()> {
 			println!("{}", serde_json::to_string_pretty(&schema)?);
 			Ok(())
 		}
-		Cmd::Fit { of } => {
-			let fit: fit::Fit = harvest(&of, &work)?.iter().collect();
+		Cmd::Fit => {
+			let fit: fit::Fit = observed(&work)?.iter().collect();
 			report(fit.stats());
 			fit.check()
 		}
-		Cmd::Strength { of } => {
-			let observed = harvest(&of, &work)?;
+		Cmd::Strength => {
+			let observed = observed(&work)?;
 			let orderings: Vec<Ordering> = observed.iter().flat_map(Observed::orderings).collect();
 			let league = League::run(&pooled(&observed)?, &orderings)?;
 			report(league.stats());
@@ -171,46 +164,20 @@ enum Doc {
 	Base,
 }
 
-/// What every harvested study collected: every study, each once. How Google ranks is one mechanism,
-/// so every one with a category contributes.
-fn harvest(of: &Categories, work: &Work) -> Result<Vec<Observed>> {
-	let mut observed = Vec::new();
-	for def in studies(of, work)?.into_iter().filter(|d| d.category.is_some()) {
-		if let Some(e) = gmaps_optimal_placement::load(&def)?.observations(work)? {
-			observed.push(Observed::try_new(e.pois, e.places, &e.rankings)?);
+/// Every ordering held, read in the context of the areas the work dir's definitions are over.
+fn observed(work: &Work) -> Result<Vec<Observed>> {
+	let mut areas: Vec<Area> = Vec::new();
+	for def in studied(&work.path().join("studies"))? {
+		if !areas.contains(&def.area) {
+			areas.push(def.area);
 		}
 	}
-	eyre::ensure!(!observed.is_empty(), "no study kept in the work dir has ever been harvested");
+	let observed = gmaps_optimal_placement::harvest(&areas, work)?
+		.into_iter()
+		.map(|e| Observed::try_new(e.shops, e.places, &e.rankings))
+		.collect::<Result<Vec<_>>>()?;
+	eyre::ensure!(!observed.is_empty(), "no ordering held was asked inside an area the work dir has studied");
 	Ok(observed)
-}
-
-/// The two axes' product — each location under each category in its country — and every definition a
-/// host ever studied here, each once.
-fn studies(of: &Categories, work: &Work) -> Result<Vec<Definition>> {
-	let studied = studied(&work.path().join("studies"))?;
-	let categories = categories(of, &studied)?;
-	let mut out: Vec<Definition> = Vec::new();
-	let mut areas: Vec<&Area> = Vec::new();
-	for d in &studied {
-		if !areas.contains(&&d.area) {
-			areas.push(&d.area);
-		}
-	}
-	for area in areas {
-		for (_, category) in categories.iter().filter(|(_, c)| c.country == area.country()) {
-			out.push(Definition {
-				area: area.clone(),
-				category: Some(category.clone()),
-				target: None,
-			});
-		}
-	}
-	for def in studied {
-		if !out.iter().any(|d| d.id() == def.id()) {
-			out.push(def);
-		}
-	}
-	Ok(out)
 }
 
 /// Sorts by label, and marks each label two items share with its item's `@<id8>`.
