@@ -18,6 +18,9 @@ pub const MAX_DEPTH: u8 = 3;
 /// Of [`Reach::precision`], either way.
 pub const MAX_PRECISION: i8 = 2;
 
+/// Of [`Ask::Details`]: a place's resource, its id after it.
+pub const PLACE: &str = "https://places.googleapis.com/v1/places/";
+
 /// How far a pull goes: how many pages of 20 each sweep search goes down, and its lattice's step
 /// × 2^-precision. A pull's, never a definition's: the same study is pulled at any reach.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -57,9 +60,6 @@ pub struct Searches {
 	/// Every tile to the precision, each to the depth.
 	pub at_most: usize,
 }
-
-/// Of [`Ask::Details`]: a place's resource, its id after it.
-pub const PLACE: &str = "https://places.googleapis.com/v1/places/";
 
 /// A billed request a study or a scan lacks: its host buys it, and keys it by its URL and body.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]

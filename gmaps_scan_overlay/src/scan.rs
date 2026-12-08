@@ -11,7 +11,7 @@ pub struct ScanSetup(Setup);
 impl ScanSetup {
 	/// `setup` is a `Setup`'s JSON; one a scan could not be asked with is refused with why.
 	#[wasm_bindgen(constructor)]
-	pub fn new(setup: &str) -> Result<ScanSetup, JsError> {
+	pub fn try_new(setup: &str) -> Result<ScanSetup, JsError> {
 		let s: Setup = serde_json::from_str(setup).map_err(|e| JsError::new(&format!("not a scan's setup: {e}")))?;
 		s.check().map_err(|e| JsError::new(&e.to_string()))?;
 		Ok(Self(s))
@@ -40,7 +40,7 @@ pub struct ScanRead(Read);
 #[wasm_bindgen]
 impl ScanRead {
 	#[wasm_bindgen(constructor)]
-	pub fn new(read: &str) -> Result<ScanRead, JsError> {
+	pub fn try_new(read: &str) -> Result<ScanRead, JsError> {
 		let r: Read = serde_json::from_str(read).map_err(|e| JsError::new(&format!("not a scan read: {e}")))?;
 		Ok(Self(r))
 	}

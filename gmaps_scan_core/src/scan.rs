@@ -49,6 +49,9 @@ pub const DETAILS_MASK: &str = "id,displayName,location,rating,userRatingCount,p
 
 const M_PER_DEG: f64 = 111_320.;
 
+/// Per term, per point of [`Setup::points`]: its answer; none where it is off or unanswered.
+pub type Cells = Vec<Vec<Option<Answer>>>;
+
 /// What a scan asks. The same setup asked again is the same scan run again, comparable point by point.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -68,46 +71,6 @@ pub struct Setup {
 	pub depth: u8,
 	pub source: Source,
 }
-
-/// The business a scan follows.
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Target {
-	/// Places' id.
-	pub place_id: String,
-	pub name: String,
-	pub at: LatLng,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-pub enum Shape {
-	/// `side` × `side` points, `side` odd, north-west first, row by row.
-	Square { side: u8 },
-	/// A point on the centre and 6k on ring k, ring by ring, each from east counter-clockwise (docs/rings.typ).
-	Rings { rings: u8 },
-}
-
-/// Where the orderings come from. Every scan names its own, and no two of different sources are read
-/// as one.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Source {
-	/// Places Text Search with a `locationBias` circle at the point: the Places API's ordering, which
-	/// correlates with the local pack a customer sees in Maps and is not it.
-	Places,
-}
-
-/// A point of the grid.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Point {
-	/// [lat, lon], rounded to 1e-7°: the body asked from it is the cache's key.
-	pub at: [f64; 2],
-	/// From the centre, flat about it.
-	pub east_m: f64,
-	pub north_m: f64,
-}
-
 impl Setup {
 	pub fn check(&self) -> Result<(), Invalid> {
 		ensure(!self.terms.is_empty() && self.terms.len() <= MAX_TERMS, format!("{} terms: a scan asks 1 to {MAX_TERMS}", self.terms.len()))?;
@@ -222,6 +185,45 @@ impl Setup {
 	}
 }
 
+/// The business a scan follows.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+	/// Places' id.
+	pub place_id: String,
+	pub name: String,
+	pub at: LatLng,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Shape {
+	/// `side` × `side` points, `side` odd, north-west first, row by row.
+	Square { side: u8 },
+	/// A point on the centre and 6k on ring k, ring by ring, each from east counter-clockwise (docs/rings.typ).
+	Rings { rings: u8 },
+}
+
+/// Where the orderings come from. Every scan names its own, and no two of different sources are read
+/// as one.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Source {
+	/// Places Text Search with a `locationBias` circle at the point: the Places API's ordering, which
+	/// correlates with the local pack a customer sees in Maps and is not it.
+	Places,
+}
+
+/// A point of the grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+	/// [lat, lon], rounded to 1e-7°: the body asked from it is the cache's key.
+	pub at: [f64; 2],
+	/// From the centre, flat about it.
+	pub east_m: f64,
+	pub north_m: f64,
+}
+
 /// What keeps two scans' points apart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, strum::Display)]
 pub enum Incomparable {
@@ -267,9 +269,6 @@ pub struct Place {
 	pub status: Option<String>,
 }
 
-/// Per term, per point of [`Setup::points`]: its answer; none where it is off or unanswered.
-pub type Cells = Vec<Vec<Option<Answer>>>;
-
 /// A scan as held: what each point answered for each term, and the places it names.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 pub struct Read {
@@ -278,59 +277,6 @@ pub struct Read {
 	/// Of the places the cells name, those whose details are held.
 	pub places: Vec<Place>,
 }
-
-/// One business's figures over some cells (the module's doc).
-#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-#[derive(Clone, Copy, Debug, JsonSchema, PartialEq, Serialize)]
-pub struct Figures {
-	pub found: usize,
-	/// |P|: the cells answered.
-	pub answered: usize,
-	pub arp: Option<f64>,
-	pub atrp: Option<f64>,
-	/// In %.
-	pub solv: Option<f64>,
-}
-
-#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-pub enum Corner {
-	NorthWest,
-	NorthEast,
-	SouthWest,
-	SouthEast,
-}
-
-/// What a quadrant's ATRP says against its pressure, by the judgment constants above.
-#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, strum::Display)]
-pub enum Verdict {
-	#[strum(serialize = "held")]
-	Held,
-	/// Weak where rivals press little.
-	#[strum(serialize = "cheapest gain")]
-	CheapestGain,
-	/// Weak where rivals press hard.
-	#[strum(serialize = "contested")]
-	Contested,
-	/// Weak, and no study says what presses there.
-	#[strum(serialize = "weak")]
-	Weak,
-	#[strum(serialize = "within reach")]
-	WithinReach,
-}
-
-#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Quadrant {
-	pub corner: Corner,
-	pub figures: Figures,
-	/// Mean percentile of a study's pressure under its points; none without one.
-	pub pressure: Option<f64>,
-	/// None where nothing is answered.
-	pub verdict: Option<Verdict>,
-}
-
 impl Read {
 	/// Where `id` is at `point` for term `term`; none where the point is off or unanswered.
 	pub fn rank(&self, id: &str, term: usize, point: usize) -> Option<Rank> {
@@ -438,6 +384,58 @@ impl Read {
 	pub fn by_id(&self) -> HashMap<&str, &Place> {
 		self.places.iter().map(|p| (p.id.as_str(), p)).collect()
 	}
+}
+
+/// One business's figures over some cells (the module's doc).
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Copy, Debug, JsonSchema, PartialEq, Serialize)]
+pub struct Figures {
+	pub found: usize,
+	/// |P|: the cells answered.
+	pub answered: usize,
+	pub arp: Option<f64>,
+	pub atrp: Option<f64>,
+	/// In %.
+	pub solv: Option<f64>,
+}
+
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum Corner {
+	NorthWest,
+	NorthEast,
+	SouthWest,
+	SouthEast,
+}
+
+/// What a quadrant's ATRP says against its pressure, by the judgment constants above.
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, strum::Display)]
+pub enum Verdict {
+	#[strum(serialize = "held")]
+	Held,
+	/// Weak where rivals press little.
+	#[strum(serialize = "cheapest gain")]
+	CheapestGain,
+	/// Weak where rivals press hard.
+	#[strum(serialize = "contested")]
+	Contested,
+	/// Weak, and no study says what presses there.
+	#[strum(serialize = "weak")]
+	Weak,
+	#[strum(serialize = "within reach")]
+	WithinReach,
+}
+
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Quadrant {
+	pub corner: Corner,
+	pub figures: Figures,
+	/// Mean percentile of a study's pressure under its points; none without one.
+	pub pressure: Option<f64>,
+	/// None where nothing is answered.
+	pub verdict: Option<Verdict>,
 }
 
 impl Ask {
