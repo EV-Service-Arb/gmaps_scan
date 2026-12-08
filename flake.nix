@@ -134,7 +134,7 @@
                 sleep 1
               done
               [ -n "$up" ] || { echo "server never came up" >&2; exit 1; }
-              node examples/smoke.js "http://127.0.0.1:$port/" "$page"
+              node examples/smoke.js "http://localhost:$port/" "$page" # the Maps key's referrers name localhost
               kill "$server"
               wait "$server" || true # killed
             }

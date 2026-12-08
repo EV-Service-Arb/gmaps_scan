@@ -8,7 +8,7 @@ const path = require("node:path");
 const [BIN, ...ARGS] = process.argv.slice(2);
 const PORT = ARGS[ARGS.indexOf("--port") + 1];
 assert(BIN && ARGS.includes("--port"), "usage: node smoke_open.js <binary> view --port <p> ..");
-const URL_ = `http://127.0.0.1:${PORT}`;
+const URL_ = `http://localhost:${PORT}`;
 const CDP = "http://127.0.0.1:9334";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gop_smoke_open_"));
