@@ -12,7 +12,6 @@ name = "gmaps_scan"
 path = "src/main.rs"
 
 [dependencies]
-base64 = "0.23.1"
 clap = { workspace = true, features = ["derive"] }
 color-eyre.workspace = true
 eyre.workspace = true
@@ -20,6 +19,7 @@ gmaps_scan.workspace = true
 gmaps_scan_core.workspace = true
 gmaps_scan_misc.workspace = true
 gmaps_scan_rank.workspace = true
+gmaps_scan_seo.workspace = true
 gmaps_scan_sources.workspace = true
 gmaps_scan_web.workspace = true
 indexmap.workspace = true
@@ -29,6 +29,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 smart-default.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 ureq = { workspace = true, features = ["json"] }
 v_utils = { workspace = true, features = ["cli", "macros"] }
 

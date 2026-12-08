@@ -8,11 +8,12 @@ use std::{
 
 use eyre::{Result, WrapErr};
 use gmaps_scan::{Answered, Held};
-use gmaps_scan_core::{Ask, Node, SEARCH_TEXT, grid::Bbox};
+use gmaps_scan_core::{Ask, Node, PLACE, SEARCH_TEXT, grid::Bbox};
 use rusqlite::{Connection, OptionalExtension};
 
-/// `PRAGMA user_version` of the layout below; 0 is the one keyed by the body alone, every answer a search.
-const VERSION: i64 = 1;
+/// `PRAGMA user_version` of the layout below; 0 is the one keyed by the body alone, every answer a search;
+/// 1 the one that held what Places does not give under its provider's request.
+const VERSION: i64 = 2;
 
 pub struct Cache(Connection);
 impl Cache {
@@ -27,12 +28,15 @@ impl Cache {
 		let tx = db.transaction()?;
 		match (version, old) {
 			(VERSION, _) => {}
-			(0, old) => {
-				if old {
-					tx.execute_batch("ALTER TABLE answers RENAME TO answers_by_body; DROP INDEX answers_at;")?;
-				}
-				tx.execute_batch(
-					"CREATE TABLE answers (
+			(0 | 1, old) => {
+				if version == 1 {
+					rekey(&tx)?;
+				} else {
+					if old {
+						tx.execute_batch("ALTER TABLE answers RENAME TO answers_by_body; DROP INDEX answers_at;")?;
+					}
+					tx.execute_batch(
+						"CREATE TABLE answers (
 						url TEXT NOT NULL,
 						body TEXT NOT NULL,
 						mask TEXT NOT NULL,
@@ -44,13 +48,14 @@ impl Cache {
 						PRIMARY KEY (url, body)
 					 ) STRICT;
 					 CREATE INDEX answers_at ON answers (lat, lng);",
-				)?;
-				if old {
-					tx.execute(
-						"INSERT INTO answers SELECT ?1, body, mask, answer, fetched_us, lat, lng, node FROM answers_by_body",
-						[SEARCH_TEXT],
 					)?;
-					tx.execute_batch("DROP TABLE answers_by_body;")?;
+					if old {
+						tx.execute(
+							"INSERT INTO answers SELECT ?1, body, mask, answer, fetched_us, lat, lng, node FROM answers_by_body",
+							[SEARCH_TEXT],
+						)?;
+						tx.execute_batch("DROP TABLE answers_by_body;")?;
+					}
 				}
 				tx.execute_batch(&format!("PRAGMA user_version = {VERSION};"))?;
 			}
@@ -82,6 +87,25 @@ impl Cache {
 			.wrap_err_with(|| format!("keeping the answer to {} {}", ask.url(), ask.body()))?;
 		Ok(())
 	}
+}
+
+/// Every answer to what Places does not give, held under its provider's request, kept under the ask it
+/// answers in its neutral form: whoever answers it next, it is the same answer.
+fn rekey(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+	let legacy: Vec<(String, String, String, i64)> = tx
+		.prepare("SELECT url, body, answer, fetched_us FROM answers WHERE url != ?1 AND url NOT LIKE ?2 || '%'")?
+		.query_map((SEARCH_TEXT, PLACE), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+		.collect::<rusqlite::Result<_>>()?;
+	for (url, body, answer, us) in legacy {
+		let (ask, answer) = gmaps_scan_seo::rekeyed(&url, &body, &serde_json::from_str(&answer)?).wrap_err_with(|| format!("rekeying {url} {body}"))?;
+		let ask = Ask::Seo(ask);
+		tx.execute("DELETE FROM answers WHERE url = ?1 AND body = ?2", (&url, &body))?;
+		tx.execute(
+			"INSERT INTO answers (url, body, mask, answer, fetched_us) VALUES (?1, ?2, '', ?3, ?4)",
+			(ask.url(), ask.body(), answer.to_string(), us),
+		)?;
+	}
+	Ok(())
 }
 
 impl Held for Cache {

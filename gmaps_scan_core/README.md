@@ -3,7 +3,7 @@ filesystem; wasm-safe.
 
 - [`Definition`] — a study as its host defines it, an area and a category, addressed by
   [`Definition::id`]: the SHA-256 of its canonical form, which every work dir's `studies/` is keyed
-  by and `a_study_keeps_its_address` pins. [`Ask`] is a billed request a study or a scan lacks — a search or a place's details; [`Country`]
+  by and `a_study_keeps_its_address` pins. [`Ask`] is a billed request a study or a scan lacks — a search, a place's details, or what Places does not give ([`seo`]: the Maps pack at a point, keywords' ideas and volumes, whoever answers them); [`Country`]
   the countries a base is compiled in for.
 - [`Payload`] — the thin waist: everything a study evaluates to, for the overlay to read.
 - [`model`] — what a page makes of a payload: the layers, the reports and the top-N sweep, all off the

@@ -1,0 +1,28 @@
+[package]
+name = "gmaps_scan_seo"
+description = "What Google shows that Places does not — the Maps pack at a point, keywords' ideas and volumes — from whichever source its host attaches"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+browser_manipulation.workspace = true
+eyre.workspace = true
+futures-util.workspace = true
+gmaps_scan_core.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["process", "sync", "time"] }
+url.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

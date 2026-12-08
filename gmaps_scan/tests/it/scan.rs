@@ -6,6 +6,7 @@ use gmaps_scan::{Region, Work, scan, testing};
 use gmaps_scan_core::{
 	Area, Ask, Country, Sampling,
 	scan::{Answer, Device, Incomparable, MASK, Rank, Read, Setup, Shape, Source, Target, Verdict},
+	seo,
 };
 use serde_json::json;
 
@@ -53,7 +54,7 @@ fn a_scan_asks_each_point_on_for_each_term_ids_only() {
 	let lacking = scan::asks(&s, &work(&dir, &held, SystemTime::now())).unwrap();
 	for l in &lacking {
 		let (t, p) = l.cell.expect("a search answers a cell");
-		let body: serde_json::Value = serde_json::from_str(l.ask.body()).unwrap();
+		let body: serde_json::Value = serde_json::from_str(&l.ask.body()).unwrap();
 		assert_eq!(body["textQuery"], s.terms[t].as_str());
 		assert_eq!(body["locationBias"]["circle"]["center"]["latitude"], s.points()[p].at[0]);
 	}
@@ -64,7 +65,7 @@ fn a_scan_asks_each_point_on_for_each_term_ids_only() {
 	for a in &asks {
 		assert_eq!(a.mask(), MASK);
 		assert_eq!(a.node(), None);
-		let body: serde_json::Value = serde_json::from_str(a.body()).unwrap();
+		let body: serde_json::Value = serde_json::from_str(&a.body()).unwrap();
 		let c = &body["locationBias"]["circle"]["center"];
 		let at = [c["latitude"].as_f64().unwrap(), c["longitude"].as_f64().unwrap()];
 		assert_ne!(at, points[8].at, "a point off is never asked");
@@ -96,7 +97,14 @@ fn a_scan_asks_again_what_was_answered_before_it_began() {
 /// search that ends short of the depth is whole.
 #[test]
 fn a_deeper_scan_pages_only_where_a_page_is_behind() {
-	let (dir, held, s) = (Dir::new("scan_pages"), Answers::default(), Setup { terms: vec!["plombier".into()], ..setup(40) });
+	let (dir, held, s) = (
+		Dir::new("scan_pages"),
+		Answers::default(),
+		Setup {
+			terms: vec!["plombier".into()],
+			..setup(40)
+		},
+	);
 	let now = SystemTime::now();
 	let first = asks(&s, &work(&dir, &held, now));
 	assert_eq!(first.len(), 8);
@@ -201,37 +209,50 @@ fn maps(depth: u8) -> Setup {
 	}
 }
 
-fn item(kind: &str, rank: u64, id: Option<&str>, title: &str) -> serde_json::Value {
-	json!({"type": kind, "rank_group": rank, "place_id": id, "cid": "4242", "title": title, "latitude": 45.75, "longitude": 4.84, "rating": {"value": 4.8, "votes_count": 312}, "category": "Plumber"})
+fn packed(id: &str, name: &str) -> gmaps_scan_core::scan::Place {
+	gmaps_scan_core::scan::Place {
+		id: id.into(),
+		name: name.into(),
+		at: [45.75, 4.84],
+		rating: Some(4.8),
+		reviews: 312,
+		category: Some("Plumber".into()),
+		status: None,
+	}
 }
 
-/// A Maps pack scan asks one SERP per cell to its depth, centred on the point, and reads Maps' organic
-/// order from it, ads left out, each place as the SERP describes it: it asks no place's details.
+/// A Maps pack scan asks one pack per cell to its depth, centred on the point, and reads its order from
+/// it, each place as the pack describes it: it asks no place's details.
 #[test]
-fn a_maps_pack_scan_reads_the_organic_pack_from_one_serp_per_cell() {
+fn a_maps_pack_scan_reads_the_pack_one_ask_per_cell() {
 	let (dir, held, s) = (Dir::new("scan_maps"), Answers::default(), maps(20));
 	let now = SystemTime::now();
 	let first = asks(&s, &work(&dir, &held, now));
 	assert_eq!(first.len(), 16);
-	assert_eq!(s.searches().at_most, 16, "one SERP is the whole depth");
+	assert_eq!(s.searches().at_most, 16, "one ask is the whole depth");
 	let p0 = s.points()[0].at;
-	let body: serde_json::Value = serde_json::from_str(first[0].body()).unwrap();
-	assert_eq!(body[0]["location_coordinate"], format!("{},{},15z", p0[0], p0[1]));
-	assert_eq!((&body[0]["device"], &body[0]["depth"], &body[0]["language_code"]), (&json!("mobile"), &json!(20), &json!("fr")));
-	let serp = json!({"status_code": 20000, "tasks": [{"status_code": 20000, "result": [{"items": [
-		item("maps_search", 2, Some("me"), "Plomberie Moi"),
-		item("maps_paid_item", 1, Some("ad"), "An ad"),
-		item("maps_search", 1, None, "No place id"),
-		item("maps_search", 3, Some("rival"), "Rival"),
-	]}]}]});
+	assert_eq!(
+		first[0],
+		Ask::Seo(seo::Ask::MapsPack {
+			term: s.terms[0].clone(),
+			at: p0,
+			zoom: 15,
+			device: Device::Mobile,
+			language: "fr".into(),
+			depth: 20,
+		})
+	);
+	let pack = serde_json::to_value(seo::Pack {
+		places: vec![packed("cid:4242", "No place id"), packed("me", "Plomberie Moi"), packed("rival", "Rival")],
+	})
+	.unwrap();
 	for a in &first {
-		assert!(matches!(a, Ask::Serp { .. }), "{a:?}");
-		held.answer(a, serp.clone(), now);
+		assert!(matches!(a, Ask::Seo(seo::Ask::MapsPack { .. })), "{a:?}");
+		held.answer(a, pack.clone(), now);
 	}
-	assert_eq!(asks(&s, &work(&dir, &held, now)), [], "nothing lacking: the SERP describes its places");
+	assert_eq!(asks(&s, &work(&dir, &held, now)), [], "nothing lacking: the pack describes its places");
 	let read = scan::read(&s, &work(&dir, &held, now)).unwrap();
 	assert_eq!(read.rank("me", 0, 0), Some(Rank::At(2)));
-	assert_eq!(read.rank("ad", 0, 0), Some(Rank::Past), "an ad is no place in the pack");
 	assert_eq!(read.cells[0][0].as_ref().unwrap().ids, ["cid:4242", "me", "rival"]);
 	let me = read.places.iter().find(|p| p.id == "me").unwrap();
 	assert_eq!((me.name.as_str(), me.rating, me.reviews), ("Plomberie Moi", Some(4.8), 312));
@@ -248,7 +269,11 @@ fn two_sources_agree_as_spearman_over_the_points_both_answered() {
 			ids.push("me".into());
 			cells[0][p] = Some(Answer { ids, fetched_s: 1_800_000_000 });
 		}
-		Read { setup: s, cells, places: Vec::new() }
+		Read {
+			setup: s,
+			cells,
+			places: Vec::new(),
+		}
 	};
 	let places = read(setup(20), &[1, 2, 3, 4, 5]);
 	let a = places.agreement(&read(maps(20), &[2, 4, 6, 8, 10]), "me").unwrap();
@@ -257,5 +282,16 @@ fn two_sources_agree_as_spearman_over_the_points_both_answered() {
 	assert_eq!(places.agreement(&read(maps(20), &[5, 4, 3, 2, 1]), "me").unwrap()[0].rho, Some(-1.));
 	let wider = Setup { spacing_m: 900, ..maps(20) };
 	assert_eq!(places.agreement(&read(wider, &[1]), "me"), Err(Incomparable::Grid));
-	assert!(Setup { source: Source::MapsPack { zoom: 25, device: Device::Desktop, language: "fr".into() }, ..setup(20) }.check().is_err());
+	assert!(
+		Setup {
+			source: Source::MapsPack {
+				zoom: 25,
+				device: Device::Desktop,
+				language: "fr".into()
+			},
+			..setup(20)
+		}
+		.check()
+		.is_err()
+	);
 }

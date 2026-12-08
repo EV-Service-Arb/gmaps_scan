@@ -21,10 +21,10 @@ struct Answers(Rc<RefCell<(Latest, Vec<Answered>)>>);
 impl Answers {
 	fn answer(&self, ask: &Ask, answer: serde_json::Value, at: SystemTime) {
 		let (latest, older) = &mut *self.0.borrow_mut();
-		if let Some((was, at, _)) = latest.insert((ask.url(), ask.body().to_owned()), (answer, at, ask.node())) {
+		if let Some((was, at, _)) = latest.insert((ask.url(), ask.body()), (answer, at, ask.node())) {
 			older.push(Answered {
 				url: ask.url(),
-				body: ask.body().to_owned(),
+				body: ask.body(),
 				answer: was,
 				at,
 			});
@@ -33,7 +33,7 @@ impl Answers {
 }
 impl Held for Answers {
 	fn held(&self, ask: &Ask) -> eyre::Result<Option<(serde_json::Value, SystemTime)>> {
-		Ok(self.0.borrow().0.get(&(ask.url(), ask.body().to_owned())).map(|(a, at, _)| (a.clone(), *at)))
+		Ok(self.0.borrow().0.get(&(ask.url(), ask.body())).map(|(a, at, _)| (a.clone(), *at)))
 	}
 
 	fn every(&self) -> eyre::Result<Vec<Answered>> {

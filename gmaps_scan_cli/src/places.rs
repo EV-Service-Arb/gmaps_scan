@@ -1,5 +1,5 @@
-//! Google Places, which buys what a study run in the GUI or a scan lacks, at settings' `places_key`,
-//! into the queries cache.
+//! What buys what a study run in the GUI or a scan lacks, into the queries cache: Google Places at settings'
+//! `places_key`, and what Places does not give at settings' `seo`.
 //!
 //! ```text
 //! run ─┬─ asks at its reach ─ what the study lacks next ─▶ POST places:searchText ─▶ the cache
@@ -15,7 +15,7 @@ use std::{
 use eyre::{Result, WrapErr, bail, ensure, eyre};
 use gmaps_scan::scan;
 use gmaps_scan_core::{
-	Ask, Definition, MAPS_SERP, Reach,
+	Ask, Definition, Reach,
 	scan::{Read, Setup},
 };
 use gmaps_scan_sources::work::Kind;
@@ -26,8 +26,8 @@ use crate::cache::Cache;
 pub struct Places {
 	/// `None`: the settings name none.
 	pub key: Option<String>,
-	/// DataForSEO's "login:password"; `None`: the settings name none.
-	pub dataforseo: Option<String>,
+	/// `None`: the settings name none.
+	pub seo: Option<gmaps_scan_seo::Config>,
 	/// The queries cache.
 	pub cache: PathBuf,
 	/// Where a pull that asks everything again notes when it began, until one ends whole.
@@ -40,9 +40,6 @@ pub struct Places {
 impl Places {
 	/// An answer that is a refusal is an error, and never kept: it would answer for its request.
 	fn fetch(&self, ask: &Ask) -> Result<String> {
-		if let Ask::Serp { body } = ask {
-			return self.serp(body);
-		}
 		let key = self
 			.key
 			.as_deref()
@@ -68,7 +65,7 @@ impl Places {
 				.header("x-goog-fieldmask", ask.mask())
 				.send(body),
 			Ask::Details { .. } => agent.get(&url).header("x-goog-api-key", key).header("x-goog-fieldmask", ask.mask()).call(),
-			Ask::Serp { .. } => unreachable!("asked of DataForSEO above"),
+			Ask::Seo(_) => unreachable!("an SEO ask is answered by settings' `seo`"),
 		}
 		.wrap_err_with(|| what.clone())?;
 		let text = res.body_mut().read_to_string().wrap_err_with(|| format!("reading Places' answer to {what}"))?;
@@ -83,43 +80,6 @@ impl Places {
 		Ok(text)
 	}
 
-	/// A Maps SERP of DataForSEO's; a refusal, of the request or of its one task, is an error.
-	fn serp(&self, body: &str) -> Result<String> {
-		let login = self
-			.dataforseo
-			.as_deref()
-			.ok_or_else(|| eyre!("a Maps pack scan is bought of DataForSEO, and settings carry no `dataforseo`"))?;
-		#[cfg(debug_assertions)]
-		let url = match std::env::var("GOP_SERP_STUB") {
-			Ok(origin) => MAPS_SERP.replace("https://api.dataforseo.com", &origin),
-			Err(_) => MAPS_SERP.to_owned(), // unset: DataForSEO itself
-		};
-		#[cfg(not(debug_assertions))]
-		let url = MAPS_SERP.to_owned();
-		let agent: ureq::Agent = ureq::Agent::config_builder()
-			.http_status_as_error(false)
-			.timeout_global(Some(Duration::from_secs(120)))
-			.build()
-			.into();
-		let mut res = agent
-			.post(&url)
-			.header("content-type", "application/json")
-			.header("authorization", &format!("Basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, login)))
-			.send(body)
-			.wrap_err_with(|| format!("{url} {body}"))?;
-		let text = res.body_mut().read_to_string().wrap_err_with(|| format!("reading DataForSEO's answer to {body}"))?;
-		ensure!(res.status().is_success(), "DataForSEO refused {body}: {} {text}", res.status());
-		let json: serde_json::Value = serde_json::from_str(&text).wrap_err_with(|| format!("DataForSEO answered {body} with non-JSON: {text}"))?;
-		ensure!(
-			json["tasks"].as_array().is_some_and(|t| !t.is_empty()),
-			"DataForSEO answered {body} with no task, billing nothing: asked again on the next run"
-		);
-		for v in [&json, &json["tasks"][0]] {
-			ensure!(v["status_code"] == 20000, "DataForSEO refused {body}: {} {}", v["status_code"], v["status_message"]);
-		}
-		Ok(text)
-	}
-
 	/// What a scan of §setup§ holds since its run began, having bought what it lacks when §buy§; when not,
 	/// what that is is said.
 	pub fn scan(&self, setup: &Setup, buy: bool) -> Result<Read> {
@@ -127,6 +87,7 @@ impl Places {
 		let since = Some(self.began(&id)?);
 		let cache = Cache::open(&self.cache)?;
 		let mut bought = HashSet::new();
+		let mut seo: Option<(tokio::runtime::Runtime, gmaps_scan_seo::Seo)> = None;
 		//LOOP: a repeated ask errors, so it ends once the scan asks for nothing
 		loop {
 			let asks: Vec<Ask> = scan::asks(setup, &(self.works)()?.since(since))?.into_iter().map(|l| l.ask).collect();
@@ -138,7 +99,7 @@ impl Places {
 			if !buy {
 				let details = asks.iter().filter(|a| matches!(a, Ask::Details { .. })).count();
 				eprintln!(
-					"lacking: {} searches or SERPs this round (at most {} in all), {details} places' details; --buy buys them",
+					"lacking: {} searches or packs this round (at most {} in all), {details} places' details; --buy buys them",
 					asks.len() - details,
 					setup.searches().at_most
 				);
@@ -147,13 +108,21 @@ impl Places {
 			eprintln!("buying {} …", asks.len());
 			for ask in &asks {
 				// what was bought is answered, so asking it again would never end
-				ensure!(
-					bought.insert((ask.url(), ask.body().to_owned())),
-					"the scan asked again for {} {} once it was bought",
-					ask.url(),
-					ask.body()
-				);
-				let answer = self.fetch(ask).wrap_err("what the scan bought is kept, and a scan again buys the rest")?;
+				ensure!(bought.insert((ask.url(), ask.body())), "the scan asked again for {} {} once it was bought", ask.url(), ask.body());
+				let answer = match ask {
+					Ask::Seo(a) => {
+						if seo.is_none() {
+							let config = self.seo.clone().ok_or_else(|| eyre!("a Maps pack is answered through settings' `seo`, which is unset"))?;
+							seo = Some((
+								tokio::runtime::Builder::new_current_thread().enable_all().build()?,
+								gmaps_scan_seo::Seo::try_from(config).wrap_err("settings' `seo`")?,
+							));
+						}
+						let (rt, seo) = seo.as_ref().expect("built above");
+						rt.block_on(seo.answer(a)).wrap_err("what the scan bought is kept, and a scan again buys the rest")?.to_string()
+					}
+					_ => self.fetch(ask).wrap_err("what the scan bought is kept, and a scan again buys the rest")?,
+				};
 				cache.keep(ask, &answer, SystemTime::now())?;
 			}
 		}
@@ -212,7 +181,7 @@ impl Buyer for Places {
 			});
 			for ask in &asks {
 				// what was bought is answered, so asking it again would never end
-				ensure!(bought.insert(ask.body().to_owned()), "placement asked again for {} once it was bought", ask.body());
+				ensure!(bought.insert(ask.body()), "placement asked again for {} once it was bought", ask.body());
 				let answer = self
 					.fetch(ask)
 					.wrap_err_with(|| format!("buying {}: what it bought is kept, and a run again buys the rest", def.name()))?;

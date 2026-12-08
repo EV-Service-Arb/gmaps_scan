@@ -63,7 +63,7 @@ fn page(tag: &str, n: usize, more: bool) -> serde_json::Value {
 
 /// The rectangle a sweep search restricts to.
 fn rect(a: &Ask) -> Bbox {
-	let b: serde_json::Value = serde_json::from_str(a.body()).unwrap();
+	let b: serde_json::Value = serde_json::from_str(&a.body()).unwrap();
 	let r = &b["locationRestriction"]["rectangle"];
 	let at = |c: &str, k: &str| r[c][k].as_f64().unwrap();
 	Bbox {
@@ -158,7 +158,7 @@ fn a_filing_moves_what_excluded_drops_and_keeps_nothing() {
 #[test]
 fn a_whole_pull_asks_what_was_always_asked() {
 	let p = Pull::new("pull_always");
-	let bodies: Vec<String> = p.asks(None, WHOLE).into_iter().map(|a| a.body().to_owned()).collect();
+	let bodies: Vec<String> = p.asks(None, WHOLE).into_iter().map(|a| a.body()).collect();
 	insta::assert_snapshot!(bodies.join("\n"), @r#"
 	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7746101,"longitude":3.0674239},"low":{"latitude":45.7710169,"longitude":3.0622717}}},"pageSize":20,"textQuery":"Plombier"}
 	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7746101,"longitude":3.0725761},"low":{"latitude":45.7710169,"longitude":3.0674239}}},"pageSize":20,"textQuery":"Plombier"}

@@ -6,14 +6,15 @@
 //! Places ─┬─ asks ─ each point's search per term, short of its depth since the scan began; the details
 //!         │         of each place a whole search names, none held ─▶ the host buys them
 //!         └─ again, until none is lacking: whether a page is behind one is known once it is answered
-//! Maps pack ─ asks ─ each point's SERP per term, to its depth, each place described in it
+//! Maps pack ─ asks ─ each point's pack per term, to its depth, each place described in it
 //! ```
 use std::{collections::BTreeSet, time::UNIX_EPOCH};
 
-use eyre::{Result, WrapErr, bail, eyre};
+use eyre::{Result, WrapErr, eyre};
 use gmaps_scan_core::{
 	Ask,
 	scan::{Answer, Cells, MASK, PAGE, Place, Read, Setup, Source},
+	seo,
 };
 
 use crate::{
@@ -82,12 +83,11 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>)> {
 	let mut cells = vec![vec![None; points.len()]; setup.terms.len()];
 	for (t, term) in setup.terms.iter().enumerate() {
 		for p in setup.on() {
-			if let Source::MapsPack { .. } = setup.source {
-				let ask = serp(setup, term, points[p].at);
+			if let Some(ask) = pack(setup, term, points[p].at) {
 				match work.answer(&ask)?.filter(|(_, at)| work.fresh(*at)) {
 					Some((answer, at)) => {
 						cells[t][p] = Some(Answer {
-							ids: pack(&answer)?.into_iter().map(|(id, _)| id).collect(),
+							ids: listed(answer)?.places.into_iter().map(|p| p.id).collect(),
 							fetched_s: at.duration_since(UNIX_EPOCH).wrap_err("fetched before 1970")?.as_secs(),
 						});
 					}
@@ -112,23 +112,29 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>)> {
 	Ok((cells, lacking))
 }
 
-fn serp(setup: &Setup, term: &str, at: [f64; 2]) -> Ask {
-	Ask::Serp {
-		body: setup.body(term, at).to_string(),
-	}
+/// The Maps pack `term` at `at` asks, when `setup` reads the Maps pack.
+fn pack(setup: &Setup, term: &str, at: [f64; 2]) -> Option<Ask> {
+	let Source::MapsPack { zoom, device, language } = &setup.source else { return None };
+	Some(Ask::Seo(seo::Ask::MapsPack {
+		term: term.to_owned(),
+		at,
+		zoom: *zoom,
+		device: *device,
+		language: language.clone(),
+		depth: setup.depth,
+	}))
 }
 
-/// Every place the SERPs of `cells` name, as the latest describes it.
+/// Every place the packs of `cells` name, as the latest describes it.
 fn described(setup: &Setup, cells: &Cells, work: &Work) -> Result<Vec<Place>> {
 	let points = setup.points();
 	let mut out: Vec<(Place, u64)> = Vec::new();
 	for (t, term) in setup.terms.iter().enumerate() {
 		for (p, cell) in cells[t].iter().enumerate() {
 			let Some(cell) = cell else { continue };
-			let (answer, _) = work
-				.answer(&serp(setup, term, points[p].at))?
-				.ok_or_else(|| eyre!("{term:?} at point {p} is a cell whose SERP is not held"))?;
-			for (_, place) in pack(&answer)? {
+			let ask = pack(setup, term, points[p].at).expect("described only of a Maps pack scan");
+			let (answer, _) = work.answer(&ask)?.ok_or_else(|| eyre!("{term:?} at point {p} is a cell whose pack is not held"))?;
+			for place in listed(answer)?.places {
 				match out.iter_mut().find(|(o, _)| o.id == place.id) {
 					Some((o, at)) if *at < cell.fetched_s => (*o, *at) = (place, cell.fetched_s),
 					Some(_) => {}
@@ -140,45 +146,8 @@ fn described(setup: &Setup, cells: &Cells, work: &Work) -> Result<Vec<Place>> {
 	Ok(out.into_iter().map(|(p, _)| p).collect())
 }
 
-/// A Maps SERP's organic places in its order: Places' id, else `cid:` and Google's CID where Maps gives
-/// it none; each as its item describes it.
-fn pack(answer: &serde_json::Value) -> Result<Vec<(String, Place)>> {
-	let task = &answer["tasks"][0];
-	if task["status_code"] != 20000 {
-		bail!("a SERP held is a refusal, which is never kept: {} {}", task["status_code"], task["status_message"]);
-	}
-	let items = match &task["result"][0]["items"] {
-		serde_json::Value::Null => return Ok(Vec::new()), // Maps found nothing there
-		items => items.as_array().ok_or_else(|| eyre!("a SERP's items are not a list: {items}"))?,
-	};
-	let mut organic: Vec<&serde_json::Value> = items.iter().filter(|i| i["type"] == "maps_search").collect();
-	organic.sort_by_key(|i| i["rank_group"].as_u64());
-	organic
-		.into_iter()
-		.map(|i| {
-			let id = match (i["place_id"].as_str(), i["cid"].as_str()) {
-				(Some(id), _) => id.to_owned(),
-				(None, Some(cid)) => format!("cid:{cid}"),
-				(None, None) => bail!("a SERP item names no place: {i}"),
-			};
-			let place = Place {
-				id: id.clone(),
-				name: i["title"].as_str().ok_or_else(|| eyre!("{id} has no title: {i}"))?.to_owned(),
-				at: [
-					i["latitude"].as_f64().ok_or_else(|| eyre!("{id} has no latitude: {i}"))?,
-					i["longitude"].as_f64().ok_or_else(|| eyre!("{id} has no longitude: {i}"))?,
-				],
-				rating: i["rating"]["value"].as_f64(),
-				reviews: match &i["rating"]["votes_count"] {
-					serde_json::Value::Null => 0, // Maps gives no count where nobody reviewed it
-					n => u32::try_from(n.as_u64().ok_or_else(|| eyre!("{id}'s review count is {n}"))?)?,
-				},
-				category: i["category"].as_str().map(str::to_owned),
-				status: None,
-			};
-			Ok((id, place))
-		})
-		.collect()
+fn listed(answer: serde_json::Value) -> Result<seo::Pack> {
+	serde_json::from_value(answer).wrap_err("a Maps pack held is not one")
 }
 
 /// Every place the answers name, to the depth.

@@ -78,7 +78,7 @@ fn def(area: Area, traded: bool) -> Definition {
 
 /// The node an ask stands on or restricts to, by its body.
 fn node_of(p: &Payload, a: &Ask) -> usize {
-	let b: serde_json::Value = serde_json::from_str(a.body()).unwrap();
+	let b: serde_json::Value = serde_json::from_str(&a.body()).unwrap();
 	p.sampling
 		.nodes
 		.iter()

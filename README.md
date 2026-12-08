@@ -53,6 +53,8 @@ cargo install --path gmaps_scan
 # 3), and the lattice's step × 2^-precision (-2..2; unset: 0), refined only where a search was cut short.
 #   depth = 2;
 #   precision = 1;
+# What answers a Maps pack scan: DataForSEO, or a headless Chromium of the tool's own; nothing is assumed.
+#   seo = { maps_pack = "browser"; browser = { chromium = "<chrome-headless-shell>"; profile = "<dir>"; proxy = "direct"; }; };
 
 # Rank a business at every point of a grid around it, for a few terms: what the scan holds, and with
 # --buy what it lacks bought. A setup is JSON, as `gmaps_scan schema scan` describes it.

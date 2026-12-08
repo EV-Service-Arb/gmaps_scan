@@ -20,8 +20,6 @@ pub const MAX_PRECISION: i8 = 2;
 
 /// Of [`Ask::Details`]: a place's resource, its id after it.
 pub const PLACE: &str = "https://places.googleapis.com/v1/places/";
-/// Of [`Ask::Serp`]: DataForSEO's live Google Maps SERP, one task a request.
-pub const MAPS_SERP: &str = "https://api.dataforseo.com/v3/serp/google/maps/live/advanced";
 
 /// How far a pull goes: how many pages of 20 each sweep search goes down, and its lattice's step
 /// × 2^-precision. A pull's, never a definition's: the same study is pulled at any reach.
@@ -61,7 +59,7 @@ pub struct Searches {
 	pub at_most: usize,
 }
 
-/// A billed request a study or a scan lacks: its host buys it, and keys it by its URL and body.
+/// A billed request a study, a scan or its host lacks: its host buys it, and keys it by its URL and body.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Ask {
@@ -77,41 +75,43 @@ pub enum Ask {
 	},
 	/// A place's details: a GET of [`PLACE`] and its id.
 	Details { id: String, mask: String },
-	/// [`MAPS_SERP`], POSTed: the Maps pack's own ordering, each item described.
-	Serp {
-		/// Sent verbatim: it is the key.
-		body: String,
-	},
+	/// What Places does not give, of whoever the host attached ([`crate::seo`]).
+	Seo(crate::seo::Ask),
 }
 impl Ask {
 	pub fn url(&self) -> String {
 		match self {
 			Self::Search { .. } => SEARCH_TEXT.to_owned(),
 			Self::Details { id, .. } => format!("{PLACE}{id}"),
-			Self::Serp { .. } => MAPS_SERP.to_owned(),
+			Self::Seo(a) => format!("seo:{}", <&str>::from(a)),
 		}
 	}
 
-	/// What is sent: a search's body; nothing for a GET.
-	pub fn body(&self) -> &str {
+	/// What is sent: a search's body; nothing for a GET; an SEO ask as itself.
+	pub fn body(&self) -> String {
 		match self {
-			Self::Search { body, .. } | Self::Serp { body } => body,
-			Self::Details { .. } => "",
+			Self::Search { body, .. } => body.clone(),
+			Self::Details { .. } => String::new(),
+			Self::Seo(a) => {
+				let mut v = serde_json::to_value(a).expect("an SEO ask serialises");
+				v.sort_all_objects(); // the key is this string, whatever order a consumer's serde_json keeps
+				v.to_string()
+			}
 		}
 	}
 
-	/// `X-Goog-FieldMask`; none for a SERP.
+	/// `X-Goog-FieldMask`; none for an SEO ask.
 	pub fn mask(&self) -> &str {
 		match self {
 			Self::Search { mask, .. } | Self::Details { mask, .. } => mask,
-			Self::Serp { .. } => "",
+			Self::Seo(_) => "",
 		}
 	}
 
 	pub fn node(&self) -> Option<Node> {
 		match self {
 			Self::Search { node, .. } => *node,
-			Self::Details { .. } | Self::Serp { .. } => None,
+			Self::Details { .. } | Self::Seo(_) => None,
 		}
 	}
 }

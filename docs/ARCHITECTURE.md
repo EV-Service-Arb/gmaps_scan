@@ -51,11 +51,12 @@ documents, never to the code.
            │   │   hydrate: tabs · picker · pins · panel  │
            │   └──────────────────────┬───────────────────┘
    ┌───────┴──────────────────────────┴──────┐
-   │ gmaps_scan_cli                          │
-   │   view · scan · fit · strength · misc   │
-   │   Held: its queries cache (sqlite)      │
-   │   run: a pull of Google Places into it  │
-   └───────┬─────────────────────────────────┘
+   │ gmaps_scan_cli                          │   ┌─────────────────────────────────────────┐
+   │   view · scan · fit · strength · misc   │──▶│ gmaps_scan_seo                          │
+   │   Held: its queries cache (sqlite)      │   │   Seo: answers a core seo::Ask, from    │
+   │   run: a pull of Google Places into it  │   │   DataForSEO or a browser of its own,   │
+   └───────┬─────────────────────────────────┘   │   which its host's Config alone names   │
+           │                                     └─────────────────────────────────────────┘
    ┌───────┴──────────────────────────┐
    │ gmaps_scan_rank                  │
    │   Observed · Strategy · Strength │
@@ -199,10 +200,25 @@ of ours ranks every rival on it too. The figures — ARP, ATRP, SoLV, found in �
 **The source is an enum, and every scan names its own.** `Places` asks Text Search from the point,
 biased over the area the point stands for: ids only, the probe's mask, so a fit harvests a scan's
 answers as it does the probe's. Its ordering is the Places API's, not the local pack (What a map like
-this cannot know). `MapsPack` asks DataForSEO's Google Maps SERP centred on the point, at a zoom and
-device: Maps' own organic order, ads left out, one request to the depth, each place described in it,
+this cannot know). `MapsPack` asks Maps' own listing centred on the point, at a zoom and
+device: its organic order, ads left out, one ask to the depth, each place described in it,
 so it asks no details. Scans of two sources are never read as one; `Read::agreement` measures how far
 they agree on one grid (Spearman's ρ per term).
+
+**What Places does not give is asked of whoever the host attached, and nothing here can tell who.**
+`MapsPack` asks `core::seo::Ask::MapsPack` — the term, the point, the zoom, the device, the language, the
+depth: everything a pack depends on — and reads the answer as `core::seo::Pack`, Maps' organic places in
+its order, ads left out, Places' ids else `cid:`. `gmaps_scan_seo` answers it, and keywords' ideas and
+volumes for a host that asks them, from DataForSEO or from a headless Chromium of its own reading Maps
+(its own profile and proxy, one ask at a time); its host's `Config` is the one place either is named, and
+none is assumed. Its refusals are two: `Ask` (this ask alone, asked again on a resume) and `Run`
+(nothing more until a person fixes it: an account, a balance, Google's walls, the browser). An answer is
+held under its ask, so a host switching source invalidates and duplicates nothing it holds; what was held
+under a source's own request is rekeyed once, when its cache opens. What that costs:
+- a scan resumed after its host switched source reads orderings of both, and nothing says which answered
+  which cell: two sources rank differently (personalisation, viewport, Maps' limited view);
+- the depth is in the key: an ask to 20 does not read a held answer to 100;
+- a host that charges for these asks re-prices them by hand when it switches source.
 
 **A scan is a pull.** It reads only what was answered since it began (`Work::since`), so it asks every
 search again and its host keeps the answer as a new version; a run that stops resumes from the same

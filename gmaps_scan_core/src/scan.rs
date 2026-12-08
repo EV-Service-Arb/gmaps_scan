@@ -25,8 +25,8 @@ use crate::{
 
 /// What Places hands back per page of a text search; the step of every depth.
 pub const PAGE: u8 = 20;
-/// Of a [`Source::MapsPack`] depth: DataForSEO bills a SERP per 100 places.
-pub const MAX_SERP_DEPTH: u8 = 100;
+/// Of a [`Source::MapsPack`] depth.
+pub const MAX_PACK_DEPTH: u8 = 100;
 /// Of [`Shape::Square`]'s side.
 pub const MAX_SIDE: u8 = 15;
 /// Of [`Shape::Rings`]: 1 + 3k(k + 1) points, 169 at 7.
@@ -75,7 +75,10 @@ pub struct Setup {
 }
 impl Setup {
 	pub fn check(&self) -> Result<(), Invalid> {
-		ensure(!self.terms.is_empty() && self.terms.len() <= MAX_TERMS, format!("{} terms: a scan asks 1 to {MAX_TERMS}", self.terms.len()))?;
+		ensure(
+			!self.terms.is_empty() && self.terms.len() <= MAX_TERMS,
+			format!("{} terms: a scan asks 1 to {MAX_TERMS}", self.terms.len()),
+		)?;
 		for (i, t) in self.terms.iter().enumerate() {
 			ensure(!t.trim().is_empty() && t.trim() == t, format!("the term {t:?} is not trimmed text"))?;
 			ensure(!self.terms[..i].contains(t), format!("the term {t:?} is asked twice"))?;
@@ -109,8 +112,8 @@ impl Setup {
 					format!("{language:?} is not a language's two-letter code"),
 				)?;
 				ensure(
-					self.depth.is_multiple_of(PAGE) && (PAGE..=MAX_SERP_DEPTH).contains(&self.depth),
-					format!("the Maps pack is read by {PAGE} to {MAX_SERP_DEPTH}: a depth of {} is not one", self.depth),
+					self.depth.is_multiple_of(PAGE) && (PAGE..=MAX_PACK_DEPTH).contains(&self.depth),
+					format!("the Maps pack is read by {PAGE} to {MAX_PACK_DEPTH}: a depth of {} is not one", self.depth),
 				)
 			}
 		}
@@ -165,7 +168,7 @@ impl Setup {
 	}
 
 	/// The searches a run asks: its first pages are certain, a page past them only once one says it is
-	/// behind. A SERP is one request to its depth.
+	/// behind. A Maps pack is one ask to its depth.
 	pub fn searches(&self) -> crate::Searches {
 		let first = self.on().count() * self.terms.len();
 		crate::Searches {
@@ -178,35 +181,20 @@ impl Setup {
 		}
 	}
 
-	/// What `term` from `at` asks first: Places' first page, biased over the area a point stands for, as
-	/// a circle; or the SERP to the depth, Maps centred on the point.
+	/// What `term` from `at` asks first of Places: its first page, biased over the area a point stands for,
+	/// as a circle.
 	pub fn body(&self, term: &str, at: [f64; 2]) -> serde_json::Value {
-		match &self.source {
-			Source::Places => {
-				let radius = f64::from(self.spacing_m) / std::f64::consts::PI.sqrt();
-				serde_json::json!({
-					"textQuery": term,
-					"pageSize": PAGE,
-					"locationBias": {"circle": {"center": {"latitude": at[0], "longitude": at[1]}, "radius": (radius * 10.).round() / 10.}},
-				})
-			}
-			Source::MapsPack { zoom, device, language } => serde_json::json!([{
-				"keyword": term,
-				"location_coordinate": format!("{},{},{zoom}z", at[0], at[1]),
-				"language_code": language,
-				"device": device,
-				"depth": self.depth,
-			}]),
-		}
+		let radius = f64::from(self.spacing_m) / std::f64::consts::PI.sqrt();
+		serde_json::json!({
+			"textQuery": term,
+			"pageSize": PAGE,
+			"locationBias": {"circle": {"center": {"latitude": at[0], "longitude": at[1]}, "radius": (radius * 10.).round() / 10.}},
+		})
 	}
 
 	/// Why two setups' points are not one another's, if they are not.
 	pub fn comparable(&self, then: &Self) -> Result<(), Incomparable> {
-		if self.source != then.source {
-			Err(Incomparable::Source)
-		} else {
-			self.same_points(then)
-		}
+		if self.source != then.source { Err(Incomparable::Source) } else { self.same_points(then) }
 	}
 
 	/// Why two setups' points, read to one depth, are not one another's whatever their sources.
@@ -250,8 +238,8 @@ pub enum Source {
 	/// Places Text Search with a `locationBias` circle at the point: the Places API's ordering, which
 	/// correlates with the local pack a customer sees in Maps and is not it.
 	Places,
-	/// DataForSEO's Google Maps SERP centred on the point: Maps' own ordering at `zoom` on `device`,
-	/// ads left out.
+	/// Maps' own listing centred on the point at `zoom` on `device`, ads left out
+	/// ([`crate::seo::Ask::MapsPack`]), of whoever the host attached.
 	MapsPack {
 		zoom: u8,
 		device: Device,
@@ -477,31 +465,6 @@ pub struct Agreement {
 	pub points: usize,
 }
 
-/// Each value's rank among `v`, 1 the least, a tie the mean of the ranks it spans.
-fn ranked(v: &[f64]) -> Vec<f64> {
-	let mut order: Vec<usize> = (0..v.len()).collect();
-	order.sort_by(|&a, &b| v[a].total_cmp(&v[b]));
-	let mut out = vec![0.; v.len()];
-	let mut i = 0;
-	while i < order.len() {
-		let j = (i..order.len()).take_while(|&j| v[order[j]] == v[order[i]]).last().expect("i itself");
-		for &k in &order[i..=j] {
-			out[k] = (i + j) as f64 / 2. + 1.;
-		}
-		i = j + 1;
-	}
-	out
-}
-
-/// None where either never varies.
-fn pearson(a: &[f64], b: &[f64]) -> Option<f64> {
-	let n = a.len() as f64;
-	let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
-	let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
-	let (va, vb): (f64, f64) = (a.iter().map(|x| (x - ma).powi(2)).sum(), b.iter().map(|y| (y - mb).powi(2)).sum());
-	(va > 0. && vb > 0.).then(|| cov / (va * vb).sqrt())
-}
-
 /// One business's figures over some cells (the module's doc).
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, JsonSchema, PartialEq, Serialize)]
@@ -552,6 +515,31 @@ pub struct Quadrant {
 	pub pressure: Option<f64>,
 	/// None where nothing is answered.
 	pub verdict: Option<Verdict>,
+}
+
+/// Each value's rank among `v`, 1 the least, a tie the mean of the ranks it spans.
+fn ranked(v: &[f64]) -> Vec<f64> {
+	let mut order: Vec<usize> = (0..v.len()).collect();
+	order.sort_by(|&a, &b| v[a].total_cmp(&v[b]));
+	let mut out = vec![0.; v.len()];
+	let mut i = 0;
+	while i < order.len() {
+		let j = (i..order.len()).take_while(|&j| v[order[j]] == v[order[i]]).last().expect("i itself");
+		for &k in &order[i..=j] {
+			out[k] = (i + j) as f64 / 2. + 1.;
+		}
+		i = j + 1;
+	}
+	out
+}
+
+/// None where either never varies.
+fn pearson(a: &[f64], b: &[f64]) -> Option<f64> {
+	let n = a.len() as f64;
+	let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+	let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+	let (va, vb): (f64, f64) = (a.iter().map(|x| (x - ma).powi(2)).sum(), b.iter().map(|y| (y - mb).powi(2)).sum());
+	(va > 0. && vb > 0.).then(|| cov / (va * vb).sqrt())
 }
 
 impl Ask {
