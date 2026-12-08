@@ -130,7 +130,8 @@ fn a_filing_moves_what_excluded_drops_and_keeps_nothing() {
 	let filing = |p: &Pull| gmaps_optimal_placement::load(&p.def).unwrap().filing(&p.work(None), WHOLE).unwrap();
 
 	let unpulled = filing(&p);
-	assert!(unpulled.competitors.is_empty() && unpulled.excluded.is_empty(), "nothing is held to file");
+	assert!(unpulled.competitors.is_empty(), "nothing is held to file");
+	assert!(unpulled.excluded.is_empty(), "nothing is held to file");
 	assert_eq!(unpulled.lacking.first, p.asks(None, WHOLE).len(), "it lacks the whole first round");
 
 	let now = SystemTime::now();
