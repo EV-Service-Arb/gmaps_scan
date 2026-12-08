@@ -23,7 +23,7 @@ use axum::{
 use eyre::{Result, WrapErr};
 use futures_util::{Stream, stream};
 use gmaps_scan::Work;
-use gmaps_scan_core::{Area, Category, Country, Cover, Definition, Reach, Target};
+use gmaps_scan_core::{Area, Category, Country, Cover, Definition, Notice, Payload, Reach, Target};
 use leptos::prelude::*;
 use strum::VariantArray;
 use tokio::{
