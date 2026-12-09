@@ -226,7 +226,8 @@ fn a_pull_asks_no_tile_its_cut_leaves_out() {
 	};
 	let cut = Reach { cut: 50, ..WHOLE };
 	let kept = p.asks(None, cut);
-	assert!(!kept.is_empty() && kept.len() < every.len(), "{} of {} tiles kept", kept.len(), every.len());
+	assert!(!kept.is_empty(), "{} of {} tiles kept", kept.len(), every.len());
+	assert!(kept.len() < every.len(), "{} of {} tiles kept", kept.len(), every.len());
 	let (n, sum) = (kept.len() as f64, kept.iter().map(demand).sum::<f64>());
 	for a in &kept {
 		assert!(demand(a) >= 0.5 * (sum - demand(a)) / (n - 1.), "{:?} is under half the others' mean", tile(a));
