@@ -8,7 +8,7 @@ use gmaps_scan_core::{
 	model::{Report, Summary, fmt},
 };
 use gmaps_scan_overlay::Legend;
-pub use imp::{activate, at, close, communes, pick, run};
+pub use imp::{activate, at, close, communes, pick, places_keys, run};
 use leptos::prelude::*;
 
 use crate::{
@@ -80,6 +80,8 @@ pub struct State {
 	/// How far back is old, as typed: a `Timeframe`, when it parses. Global, like the opacity.
 	pub older: RwSignal<String>,
 	pub settings: RwSignal<bool>,
+	/// The Places keys panel is up.
+	pub places_keys: RwSignal<bool>,
 	pub keys: RwSignal<Keymap>,
 	/// Which binding the settings panel is waiting on. A clicked button does not take focus in every
 	/// browser, so the next keypress is read off the document rather than off the button.
@@ -145,6 +147,7 @@ impl State {
 			pulling: RwSignal::new(None),
 			older: RwSignal::new(String::new()), // the server says
 			settings: RwSignal::new(false),
+			places_keys: RwSignal::new(false),
 			keys: RwSignal::new(Keymap::default()),
 			arming: RwSignal::new(None),
 			opacity: RwSignal::new(0.62),
@@ -263,6 +266,7 @@ pub fn MapView() -> impl IntoView {
 		<div id="map"></div>
 		{move || s.picker.get().map(|pool| view! { <crate::tabs::Picker state=s pool=pool /> })}
 		{move || s.settings.get().then(|| view! { <crate::tabs::Settings state=s /> })}
+		{move || s.places_keys.get().then(|| view! { <crate::run::PlacesKeys state=s /> })}
 		{move || {
 			s.confirm.get().map(|(at, quote)| view! { <crate::run::Confirm state=s at=at quote=quote /> })
 		}}
@@ -678,6 +682,9 @@ mod imp {
 	pub fn close(_: State, _: usize) {}
 	pub fn pick(_: State, _: Option<String>, _: gmaps_scan_core::Area, _: bool) {}
 	pub async fn communes(_: String) -> Result<Vec<(String, String, u64)>, String> {
+		unreachable!("a local resource is fetched in the page alone")
+	}
+	pub async fn places_keys() -> Result<Vec<crate::run::Tried>, String> {
 		unreachable!("a local resource is fetched in the page alone")
 	}
 }
@@ -1110,6 +1117,10 @@ mod imp {
 	}
 
 	/// Every place a city can be in `country`: code, name, people.
+	pub async fn places_keys() -> Result<Vec<crate::run::Tried>, String> {
+		get("/places_keys.json").await
+	}
+
 	pub async fn communes(country: String) -> Result<Vec<(String, String, u64)>, String> {
 		get(&format!("/communes/{}", js_sys::encode_uri_component(&country))).await
 	}
@@ -1170,6 +1181,7 @@ mod imp {
 			s.picker.set(None);
 			s.confirm.set(None);
 			s.settings.set(false);
+			s.places_keys.set(false);
 			return;
 		}
 		if s.settings.get_untracked() {

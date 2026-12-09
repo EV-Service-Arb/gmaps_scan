@@ -20,8 +20,9 @@ pub struct AppConfig {
 	pub queries_cache: PathBuf,
 	/// A Google Maps JavaScript API key, for the GUI's map.
 	pub maps_key: Option<String>,
-	/// A Places API key: what a run Google Places answers is billed on.
-	pub places_key: Option<String>,
+	/// The Places API keys what Google Places answers is billed on, asked in this order.
+	#[serde(default)]
+	pub places_keys: Vec<PlacesKey>,
 	/// Who may answer a run's listings and places, the run naming one.
 	pub listing: Option<gmaps_scan_listing::Config>,
 	/// What answers a Maps pack scan's packs.
@@ -31,6 +32,13 @@ pub struct AppConfig {
 	/// A run's lattice step × 2^-precision, -2 to 2, until the GUI says otherwise.
 	#[serde(default)]
 	pub precision: i8,
+}
+
+#[derive(Clone, ConfigJsonSchema, Debug, MyConfigPrimitives)]
+pub struct PlacesKey {
+	/// What the GUI calls it.
+	pub name: String,
+	pub key: String,
 }
 
 /// How old an answer may get before the map says so. Nothing is evicted and nothing is refetched:

@@ -168,6 +168,13 @@ pub fn TabBar(state: State) -> impl IntoView {
 				</span>
 			</span>
 			<span
+				id="placesKey"
+				title="Google Places keys"
+				on:click=move |_| state.places_keys.update(|v| *v = !*v)
+			>
+				"🔑"
+			</span>
+			<span
 				id="gear"
 				title="key bindings"
 				on:click=move |_| {

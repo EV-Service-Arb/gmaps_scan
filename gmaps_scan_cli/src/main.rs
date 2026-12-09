@@ -3,6 +3,7 @@
 
 mod buy;
 mod cache;
+mod keys;
 mod settings;
 
 use std::{
@@ -123,7 +124,10 @@ fn main() -> Result<()> {
 		Ok(buy::Buys {
 			listings: cfg.listing.clone().map(gmaps_scan_listing::Listings::try_from).transpose().wrap_err("settings' `listing`")?,
 			packs: cfg.pack.clone().map(gmaps_scan_pack::Packs::try_from).transpose().wrap_err("settings' `pack`")?,
-			key: cfg.places_key.clone(),
+			keys: keys::Keys {
+				keys: cfg.places_keys.clone(),
+				noted: v_utils::xdg_state_file!("places_keys.json"),
+			},
 			rt: tokio::runtime::Builder::new_current_thread().enable_all().build()?,
 			cache: cfg.queries_cache.clone(),
 			resume: work.path().join("resume"),
@@ -164,11 +168,7 @@ fn main() -> Result<()> {
 			let studied = studied(&work.path().join("studies"))?;
 			let categories = categories(&of, &studied)?;
 			let (works, old): (gmaps_scan_web::Works, _) = (Arc::new(works), cfg.age.inventory);
-			let tail = |k: &str| format!("…{}", &k[k.len().saturating_sub(4)..]);
-			let on_file = vec![
-				("maps".to_owned(), tail(&key)),
-				("places".to_owned(), cfg.places_key.as_deref().map_or_else(|| "none".to_owned(), tail)),
-			];
+			let on_file = vec![("maps".to_owned(), keys::tail(&key))];
 			let reach = Reach {
 				depth: cfg.depth,
 				precision: cfg.precision,

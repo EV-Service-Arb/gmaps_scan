@@ -15,7 +15,12 @@
       origin = "https://api.dataforseo.com";
     };
   };
-  maps_key = { env = "GOOGLE_MAPS_BROWSER_KEY_EVINVEST"; }; # evinvest: the account billing is open on, as is places_key
-  places_key = { env = "GOOGLE_MAPS_KEY_EVINVEST"; }; # what Google Places answers is billed on
+  maps_key = { env = "GOOGLE_MAPS_BROWSER_KEY_EVINVEST"; }; # evinvest: the account billing is open on
+  # what Google Places answers is billed on, asked in this order
+  places_keys = [
+    { name = "evinvest"; key = { env = "GOOGLE_MAPS_KEY_EVINVEST"; }; }
+    { name = "icos1"; key = { env = "GOOGLE_MAPS_KEY_ICOS1"; }; }
+    { name = "main"; key = { env = "GOOGLE_MAPS_KEY"; }; }
+  ];
   queries_cache = "/home/v/.local/share/gmaps_optimal_placement/queries.db";
 }

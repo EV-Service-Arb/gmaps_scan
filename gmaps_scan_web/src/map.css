@@ -13,7 +13,12 @@ body{font:13px/1.45 system-ui,sans-serif} /* not on html: the uikit is sized in 
 .tab .x:hover{color:#ff7b7b}
 .tab.add{padding:0 12px;color:#8892a0}
 .adds{display:flex;align-items:stretch}
-#gear{margin-left:auto;padding:0 12px;display:flex;align-items:center;cursor:pointer;color:#8892a0}
+#placesKey{margin-left:auto;padding:0 6px;display:flex;align-items:center;cursor:pointer;opacity:.6}
+#placesKey:hover{opacity:1}
+#placesKeys{z-index:9;top:50px;left:50%;transform:translateX(-50%);width:420px}
+#placesKeys .row{justify-content:space-between;gap:8px}
+#placesKeys .spent{color:#ff8a7a}
+#gear{padding:0 12px;display:flex;align-items:center;cursor:pointer;color:#8892a0}
 #gear:hover{color:#e8e8ea}
 #settings{z-index:9;top:50px;left:50%;transform:translateX(-50%);width:340px}
 #settings .row{justify-content:space-between}

@@ -1,9 +1,10 @@
 ```sh
 # Every answer bought is kept in one sqlite file.
 #   queries_cache = "<path>";
-# Who may answer a run's listings, the run naming one: Google Places (billed on places_key), DataForSEO.
+# Who may answer a run's listings, the run naming one: Google Places (billed on places_keys, in order,
+# a spent one sitting out until its window rolls over), DataForSEO.
 #   listing = { places = { origin = "https://places.googleapis.com"; }; dataforseo = { login = "..."; password = "..."; origin = "https://api.dataforseo.com"; }; };
-#   places_key = "...";
+#   places_keys = [ { name = "..."; key = "..."; } ];
 # The GUI draws on Google Maps.
 #   maps_key = "...";
 # How far a run reaches until the GUI says otherwise: places per listing (20 to 100 by 20), and the

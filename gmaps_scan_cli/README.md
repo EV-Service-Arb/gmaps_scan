@@ -3,7 +3,7 @@ reconnoitre a country. Its [`Held`](gmaps_scan::Held) is the queries cache (sett
 `queries_cache`, a sqlite file): every answer bought, under its ask's `Key`, as of when it was fetched. A
 study run in the GUI, or a scan run with `--buy`, is bought into it: its listings and places of the Via
 the run names among settings' `listing` (`gmaps_scan_listing::Config`: Google Places, billed on
-settings' `places_key`, and DataForSEO and its account), a Maps pack scan's packs of whatever settings'
+settings' `places_keys` in order, and DataForSEO and its account), a Maps pack scan's packs of whatever settings'
 `pack` attaches (`gmaps_scan_pack::Config`: `dataforseo` and its account, or `browser` and a Chromium, a
 profile dir and a proxy or `direct`); none assumed, and nothing else buys. A cache of a layout before
 the key's is read only once `tmp/rekey_queries_cache.rs` rekeyed it.

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use eyre::WrapErr;
 use gmaps_scan_core::{Around, Ask, Country, Fields, Key, Kind, Listed, Listee, Listing, Place, Status};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::Refused;
@@ -29,7 +30,8 @@ const API: &str = "https://places.googleapis.com";
 
 /// Why a key is done for a window, as Google's refusal says it. Only a refusal says so: no API key can
 /// read what is left of its project's quota.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Spent {
 	/// A quota of its project's.
 	Quota {

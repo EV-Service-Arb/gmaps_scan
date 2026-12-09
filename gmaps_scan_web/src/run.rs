@@ -40,6 +40,28 @@ pub trait Buyer: Send + Sync {
 	/// it is held once this returns. `told` hears it as it goes. A refusal's error is its sentence alone:
 	/// it is what the map's notice says.
 	fn run(&self, def: &gmaps_scan_core::Definition, order: Order, told: &mut dyn FnMut(Told)) -> eyre::Result<()>;
+	/// Each Places key a run may be billed on, in the order they are asked.
+	fn places_keys(&self) -> eyre::Result<Vec<Tried>>;
+}
+
+/// A Places key, as its last try left it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Tried {
+	pub name: String,
+	/// Its last four.
+	pub tail: String,
+	/// Seconds ago, and what came of it; `None`: never tried.
+	pub last: Option<(u64, Outcome)>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+	Answered,
+	/// At 0 for a window, as Google's sentence says.
+	Spent(String),
+	/// Refused for anything but its quota.
+	Refused(String),
 }
 
 /// What a buyer tells of a pull under way, each listing by the node it is asked from (`Ask::node`).
@@ -87,6 +109,64 @@ pub struct Priced {
 	/// What one unit is, plural: `Places requests`.
 	pub unit: String,
 	pub units: Result<Searches, String>,
+}
+
+/// Each Places key a run may be billed on, in the order they are asked, as of when the panel opened.
+#[component]
+pub fn PlacesKeys(state: State) -> impl IntoView {
+	let read = LocalResource::new(crate::map::places_keys);
+	let rows = move || -> Result<Vec<Tried>, String> { read.get().ok_or_else(|| "reading …".to_owned())? };
+	view! {
+		<div id="placesKeys" class="panel">
+			<h4>"Google Places keys"</h4>
+			{move || match rows() {
+				Err(e) => view! { <div class="note">{e}</div> }.into_any(),
+				Ok(rows) if rows.is_empty() => {
+					view! { <div class="note">"settings' places_keys names none"</div> }.into_any()
+				}
+				Ok(rows) => {
+					rows
+						.into_iter()
+						.map(|Tried { name, tail, last }| {
+							let (said, why, spent) = match last {
+								None => ("never tried".to_owned(), None, false),
+								Some((ago, Outcome::Answered)) => {
+									(format!("answered · {}", since(ago)), None, false)
+								}
+								Some((ago, Outcome::Spent(why))) => {
+									(format!("at 0 · {}", since(ago)), Some(why), true)
+								}
+								Some((ago, Outcome::Refused(why))) => {
+									(format!("refused · {}", since(ago)), Some(why), true)
+								}
+							};
+							view! {
+								<div class="row">
+									<span>{format!("{name} {tail}")}</span>
+									<span class:spent=spent>{said}</span>
+								</div>
+								{why.map(|w| view! { <div class="note">{w}</div> })}
+							}
+						})
+						.collect_view()
+						.into_any()
+				}
+			}}
+			<div class="note">
+				"What a key has left is known only from its last try: Google tells no key its quota until it refuses."
+			</div>
+			<button on:click=move |_| state.places_keys.set(false)>"Close"</button>
+		</div>
+	}
+}
+
+fn since(secs: u64) -> String {
+	match secs {
+		s if s < 60 => "just now".to_owned(),
+		s if s < HOUR => format!("{} min ago", s.div_euclid(60)),
+		s if s < DAY => format!("{} h ago", s.div_euclid(HOUR)),
+		s => format!("{} d ago", s.div_euclid(DAY)),
+	}
 }
 
 /// `text` as a `v_utils::Timeframe`, which the page does not link.

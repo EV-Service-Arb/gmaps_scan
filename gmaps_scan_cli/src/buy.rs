@@ -1,5 +1,5 @@
 //! What buys what a study run in the GUI or a scan lacks, into the queries cache: listings and places of the
-//! run's via among settings' `listing`, on settings' `places_key` where that is Places; a Maps pack scan's
+//! run's via among settings' `listing`, on settings' `places_keys` where that is Places; a Maps pack scan's
 //! packs of settings' `pack`.
 //!
 //! ```text
@@ -22,17 +22,16 @@ use gmaps_scan_core::{
 use gmaps_scan_listing::Listings;
 use gmaps_scan_pack::Packs;
 use gmaps_scan_sources::work::Kind;
-use gmaps_scan_web::{Again, Buyer, Order, Priced, Quote, Told, Works};
+use gmaps_scan_web::{Again, Buyer, Order, Priced, Quote, Told, Tried, Works};
 
-use crate::cache::Cache;
+use crate::{cache::Cache, keys::Keys};
 
 pub struct Buys {
 	/// `None`: the settings configure no one.
 	pub listings: Option<Listings>,
 	/// `None`: the settings configure no one.
 	pub packs: Option<Packs>,
-	/// The key a Places answer is billed on; `None`: the settings name none.
-	pub key: Option<String>,
+	pub keys: Keys,
 	pub rt: tokio::runtime::Runtime,
 	/// The queries cache.
 	pub cache: PathBuf,
@@ -44,9 +43,9 @@ pub struct Buys {
 }
 
 impl Buys {
-	/// `ask` answered, a listing or a place by `via`, and kept. A refusal is said as its sentence alone, and
-	/// nothing of it is kept.
-	fn buy(&self, cache: &Cache, ask: &Ask, via: Option<Via>) -> Result<()> {
+	/// `ask` answered, a listing or a place by `via`, and kept, in a run that `began`. A refusal is said as its
+	/// sentence alone, and nothing of it is kept.
+	fn buy(&self, cache: &Cache, ask: &Ask, via: Option<Via>, began: SystemTime) -> Result<()> {
 		let answer = match ask {
 			Ask::Pack(at) => {
 				let packs = self.packs.as_ref().ok_or_else(|| eyre!("a Maps pack is answered through settings' `pack`, which is unset"))?;
@@ -56,7 +55,11 @@ impl Buys {
 			Ask::Listing { .. } | Ask::Place { .. } => {
 				let listings = self.listings.as_ref().ok_or_else(|| eyre!("a listing is answered through settings' `listing`, which is unset"))?;
 				let via = via.ok_or_else(|| eyre!("a listing or a place is bought of the via a run names, and this one names none"))?;
-				self.rt.block_on(listings.answer(ask, via, self.key.as_deref())).map_err(|r| eyre!("{r}"))?.answer
+				match via {
+					Via::Places => self.keys.answer(began, |key| self.rt.block_on(listings.answer(ask, via, Some(key))))?,
+					Via::DataForSeo => self.rt.block_on(listings.answer(ask, via, None)).map_err(|r| eyre!("{r}"))?,
+				}
+				.answer
 			}
 		};
 		cache.keep(ask, &answer, SystemTime::now())
@@ -65,7 +68,7 @@ impl Buys {
 	/// What a scan of §setup§ holds since its run began, having bought what it lacks of §via§ when §buy§;
 	/// when not, what that is is said.
 	pub fn scan(&self, setup: &Setup, buy: bool, via: Option<Via>) -> Result<Read> {
-		let id = setup.id();
+		let (id, began) = (setup.id(), SystemTime::now());
 		let since = Some(self.began(&id)?);
 		let cache = Cache::open(&self.cache)?;
 		let mut bought = HashSet::new();
@@ -90,7 +93,7 @@ impl Buys {
 			for ask in &asks {
 				// what was bought is answered, so asking it again would never end
 				ensure!(bought.insert(ask.key().to_string()), "the scan asked again for {} once it was bought", ask.key());
-				self.buy(&cache, ask, via)?;
+				self.buy(&cache, ask, via, began)?;
 			}
 		}
 		scan::read(setup, &(self.works)()?.since(since))
@@ -146,8 +149,13 @@ impl Buyer for Buys {
 		})
 	}
 
+	fn places_keys(&self) -> Result<Vec<Tried>> {
+		self.keys.tried()
+	}
+
 	fn run(&self, def: &Definition, Order { reach, again, via }: Order, told: &mut dyn FnMut(Told)) -> Result<()> {
 		let _turn = self.turn.lock().map_err(|_| eyre!("an earlier run panicked: what it left half-bought is not known"))?;
+		let began = SystemTime::now();
 		let since = match again {
 			Again::Every => Some(self.began(&def.id())?),
 			Again::Older(d) => Some(SystemTime::now().checked_sub(d).ok_or_else(|| eyre!("{d:?} is before 1970"))?),
@@ -172,7 +180,7 @@ impl Buyer for Buys {
 			for ask in &asks {
 				// what was bought is answered, so asking it again would never end
 				ensure!(bought.insert(ask.key().to_string()), "placement asked again for {} once it was bought", ask.key());
-				self.buy(&cache, ask, Some(via))?;
+				self.buy(&cache, ask, Some(via), began)?;
 				told(Told::Answered {
 					node: ask.node().expect("a study's listing is asked from a node").at,
 				});
@@ -190,6 +198,7 @@ mod tests {
 	};
 
 	use gmaps_scan_core::{Area, Country, Definition, Excluded, Gcid, Keyword, Sampling};
+	use gmaps_scan_web::Outcome;
 
 	use super::*;
 
@@ -226,8 +235,9 @@ mod tests {
 		origin
 	}
 
-	/// A Places quota refusal ends a run on its sentence alone, which is what the map's notice says; the
-	/// same study pulled over DataForSEO then completes and builds.
+	/// A Places quota refusal passes the run to the next key, and once every key is spent ends it on their
+	/// sentences, which is what the map's notice says; the same study pulled over DataForSEO then completes
+	/// and builds.
 	#[test]
 	fn a_spent_quota_is_said_and_another_via_answers() {
 		let dir = std::env::temp_dir().join(format!("gmaps_scan_cli_via_{}", std::process::id()));
@@ -257,7 +267,15 @@ mod tests {
 		let buys = Buys {
 			listings: Some(listings),
 			packs: None,
-			key: Some("key".into()),
+			keys: Keys {
+				keys: ["a", "b"]
+					.map(|n| crate::settings::PlacesKey {
+						name: n.into(),
+						key: format!("key-{n}"),
+					})
+					.into(),
+				noted: dir.join("places_keys.json"),
+			},
 			rt: tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap(),
 			cache,
 			resume: dir.join("resume"),
@@ -297,10 +315,11 @@ mod tests {
 		assert_eq!(priced, [(Via::Places, false), (Via::DataForSeo, true)], "Places reads no further than 60");
 
 		let refused = buys.run(&def, order(Via::Places), &mut |_| {}).unwrap_err();
-		assert_eq!(
-			format!("{refused:#}"),
-			"Google Places' quota is spent: this key's project is allowed 100 by SearchTextRequestPerDayPerProject, until 08:00 UTC. Raise it at https://console.cloud.google.com/apis/api/places.googleapis.com/quotas?project=457304112528"
-		);
+		let spent = "Google Places' quota is spent: this key's project is allowed 100 by SearchTextRequestPerDayPerProject, until 08:00 UTC. Raise it at https://console.cloud.google.com/apis/api/places.googleapis.com/quotas?project=457304112528";
+		assert_eq!(format!("{refused:#}"), format!("every Places key is spent — a: {spent}; b: {spent}"));
+		let tried: Vec<(String, Option<Outcome>)> = buys.places_keys().unwrap().into_iter().map(|t| (t.name, t.last.map(|l| l.1))).collect();
+		let at_0 = Some(Outcome::Spent(spent.to_owned()));
+		assert_eq!(tried, [("a".to_owned(), at_0.clone()), ("b".to_owned(), at_0)], "each key asked in turn, and noted");
 		buys.run(&def, order(Via::DataForSeo), &mut |_| {}).unwrap();
 		let built = gmaps_scan::load(&def).unwrap().build(&works().unwrap()).unwrap();
 		assert!(built.notice.is_none(), "{:?}", built.notice);

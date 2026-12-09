@@ -106,11 +106,22 @@ pub fn serve(
 			)
 		}
 	};
-	let (quoted, ran) = ((pool.clone(), buyer.clone(), ours.clone()), (pool.clone(), works.clone(), buyer, ours.clone()));
+	let (quoted, ran, keyed) = ((pool.clone(), buyer.clone(), ours.clone()), (pool.clone(), works.clone(), buyer.clone(), ours.clone()), buyer);
 	let (traded, bare_, made, looked, watched) = ((pool.clone(), works.clone()), (pool.clone(), works.clone()), (pool.clone(), ours), works.clone(), pool);
 	let pages = open.then(Pages::default);
 	let mut api = Router::new()
 		.route("/studies.json", get(move || std::future::ready(axes())))
+		.route(
+			"/places_keys.json",
+			get(move || {
+				let buyer = keyed.clone();
+				async move {
+					Ok::<_, (StatusCode, String)>(json(
+						blocking("reading the Places keys".to_owned(), move || Ok(serde_json::to_vec(&buyer.places_keys()?)?)).await?,
+					))
+				}
+			}),
+		)
 		.route(
 			"/payload/{category}/{location}",
 			get(move |UrlPath((c, l)): UrlPath<(String, String)>| payload(traded.0.clone(), traded.1.clone(), (Some(c), l))),
