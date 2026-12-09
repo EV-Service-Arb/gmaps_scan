@@ -8,7 +8,7 @@ use gmaps_scan_core::{
 	model::{Report, Summary, fmt},
 };
 use gmaps_scan_overlay::Legend;
-pub use imp::{activate, at, close, communes, pick, places_keys, run};
+pub use imp::{activate, at, close, communes, pick, places_keys, quote, run};
 use leptos::prelude::*;
 
 use crate::{
@@ -62,7 +62,7 @@ pub struct State {
 	pub locations: RwSignal<Vec<(String, gmaps_scan_core::Area)>>,
 	pub picker: RwSignal<Option<Pool>>,
 	/// A run and what it buys, until it is confirmed or not.
-	pub confirm: RwSignal<Option<(At, Quote)>>,
+	pub confirm: RwSignal<Option<(At, crate::run::Again, Quote)>>,
 	/// The server was told a run needs no confirming, and that the panel may pull.
 	pub certain: RwSignal<bool>,
 	/// Each key a page or a run is billed on, by its last four.
@@ -268,7 +268,11 @@ pub fn MapView() -> impl IntoView {
 		{move || s.settings.get().then(|| view! { <crate::tabs::Settings state=s /> })}
 		{move || s.places_keys.get().then(|| view! { <crate::run::PlacesKeys state=s /> })}
 		{move || {
-			s.confirm.get().map(|(at, quote)| view! { <crate::run::Confirm state=s at=at quote=quote /> })
+			s.confirm
+				.get()
+				.map(|(at, again, quote)| {
+					view! { <crate::run::Confirm state=s at=at again=again quote=quote /> }
+				})
 		}}
 		{move || s.banner.get().map(|b| view! { <div id="banner">{b}</div> })}
 
@@ -599,6 +603,7 @@ pub fn MapView() -> impl IntoView {
 					},
 				)
 			}}
+			<crate::tabs::Frame state=s />
 			<crate::run::Pull state=s />
 		</div>
 
@@ -681,6 +686,7 @@ mod imp {
 		None
 	}
 	pub fn run(_: State, _: (Option<String>, String), _: Again) {}
+	pub fn quote(_: State, _: (Option<String>, String), _: Again) {}
 	pub fn activate(_: State, _: usize) {}
 	pub fn close(_: State, _: usize) {}
 	pub fn pick(_: State, _: Option<String>, _: gmaps_scan_core::Area, _: bool) {}
@@ -1034,20 +1040,22 @@ mod imp {
 	}
 
 	/// What a run of `at` buys, to be confirmed; run at once where the server was told it is certain.
-	pub fn quote(s: State, at: (Option<String>, String)) {
+	pub fn quote(s: State, at: (Option<String>, String), again: Again) {
+		if s.certain.get_untracked() {
+			return run(s, at, again);
+		}
 		wasm_bindgen_futures::spawn_local(async move {
-			let trade = at.0.clone().expect("Run is disabled without a category");
+			let trade = at.0.clone().expect("a pull is offered only under a category");
 			s.banner.set(Some(format!("pricing {} …", named(&at))));
 			let reach = s.reach.get_untracked().expect("set at boot, before any study is open");
-			let quote = text(gloo_net::http::Request::post(&pair("quote", &trade, &at.1)).json(&reach))
+			let quote = text(gloo_net::http::Request::post(&pair("quote", &trade, &at.1)).json(&(reach, again)))
 				.await
 				.and_then(|json| serde_json::from_str::<Quote>(&json).map_err(|e| format!("it did not parse — {e}")));
 			match quote {
 				Err(e) => s.banner.set(Some(format!("⚠ {} — {e}", named(&at)))),
-				Ok(_) if s.certain.get_untracked() && s.via.get_untracked().is_some() => run(s, at, Again::Every),
 				Ok(quote) => {
 					s.banner.set(None);
-					s.confirm.set(Some((at, quote)));
+					s.confirm.set(Some((at, again, quote)));
 				}
 			}
 		});
@@ -1056,7 +1064,7 @@ mod imp {
 	/// `at` bought, and `again` of what is held of it, into its tab.
 	pub fn run(s: State, at: (Option<String>, String), again: Again) {
 		wasm_bindgen_futures::spawn_local(async move {
-			let trade = at.0.clone().expect("Run is disabled without a category");
+			let trade = at.0.clone().expect("a pull is offered only under a category");
 			let via = s.via.get_untracked().expect("a run is offered once who answers it is chosen");
 			s.banner.set(Some(format!("running {}: bought of {via}, which takes minutes …", named(&at))));
 			s.running.set(true);
@@ -1080,10 +1088,7 @@ mod imp {
 			stash(s);
 			let i = match s.tabs.with_untracked(|v| v.iter().position(|t| t.at == at)) {
 				Some(i) => {
-					s.tabs.update(|v| {
-						let (pins, hide_imputed) = (std::mem::take(&mut v[i].pins), v[i].hide_imputed);
-						v[i] = Tab { pins, hide_imputed, ..tab };
-					});
+					swap_in(s, i, tab);
 					Some(i)
 				}
 				None => add(s, tab).await,
@@ -1135,9 +1140,17 @@ mod imp {
 		get(&format!("/communes/{}", js_sys::encode_uri_component(&country))).await
 	}
 
-	/// `trade` over `area`, served under every category first where it is not yet; opened, or quoted
-	/// to `run`.
-	pub fn pick(s: State, trade: Option<String>, area: gmaps_scan_core::Area, run: bool) {
+	/// `tab` in place of tab `i`, keeping its pins.
+	fn swap_in(s: State, i: usize, tab: Tab) {
+		s.tabs.update(|v| {
+			let (pins, hide_imputed) = (std::mem::take(&mut v[i].pins), v[i].hide_imputed);
+			v[i] = Tab { pins, hide_imputed, ..tab };
+		});
+	}
+
+	/// `trade` over `area`, served under every category first where it is not yet; opened, or in place of
+	/// the active tab where it `reframes` it.
+	pub fn pick(s: State, trade: Option<String>, area: gmaps_scan_core::Area, reframes: bool) {
 		wasm_bindgen_futures::spawn_local(async move {
 			let served = s.locations.with_untracked(|v| v.iter().find(|(_, a)| *a == area).map(|(l, _)| l.clone()));
 			let label = match served {
@@ -1155,9 +1168,17 @@ mod imp {
 				}
 			};
 			s.area_form.set(false);
-			match run {
-				true => quote(s, (trade, label)),
-				false => open(s, trade, label),
+			let at = (trade, label);
+			match s.tabs.with_untracked(|v| v.iter().position(|t| t.at == at)) {
+				Some(i) => activate(s, i),
+				None if reframes => {
+					let i = s.active.get_untracked();
+					stash(s);
+					let Some(tab) = fetch(s, at).await else { return };
+					swap_in(s, i, tab);
+					adopt(s, i);
+				}
+				None => open(s, at.0, at.1),
 			}
 		});
 	}

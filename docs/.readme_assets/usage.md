@@ -30,12 +30,12 @@ gmaps_scan misc france pool --per ind --floor 2000
 ```
 
 From a checkout, the GUI on 127.0.0.1:52850: pick a category and a location side by side, `t` for
-another as a tab, `f` to find an open one; Run buys the pair, or updates it, of whoever it names, as far as the depth and step beside it say. Right-click the map for a pin and its report.
+another as a tab, `f` to find an open one; the panel's Pull buys what the study lacks, of whoever it names, at the radius, depth, step and cut beside it. Right-click the map for a pin and its report.
 
 ```sh
 nix run .#dev                # every location under every category the work dir carries
 nix run .#dev -- -c gcid:plumber
-nix run .#dev -- --spend-real-quota-i-am-human # Run asks nothing first; the panel pulls what is lacking, refreshes what is old
+nix run .#dev -- --spend-real-quota-i-am-human # the panel pulls what is lacking, refreshes what is old, asking nothing first
 nix run .#dev -- --open      # in the browser: closing it there ends the server, ^C closes it there
 nix run .#help
 ```

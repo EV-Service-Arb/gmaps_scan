@@ -21,7 +21,6 @@ use gmaps_scan_core::{
 };
 use gmaps_scan_listing::Listings;
 use gmaps_scan_pack::Packs;
-use gmaps_scan_sources::work::Kind;
 use gmaps_scan_web::{Again, Buyer, Order, Priced, Quote, Told, Tried, Works};
 
 use crate::{cache::Cache, keys::Keys};
@@ -35,7 +34,7 @@ pub struct Buys {
 	pub rt: tokio::runtime::Runtime,
 	/// The queries cache.
 	pub cache: PathBuf,
-	/// Where a pull that asks everything again notes when it began, until one ends whole.
+	/// Where a scan notes when it began, until one ends whole.
 	pub resume: PathBuf,
 	pub works: Works,
 	/// One at a time: two would each buy what the other is buying.
@@ -99,7 +98,7 @@ impl Buys {
 		scan::read(setup, &(self.works)()?.since(since))
 	}
 
-	/// When the run that asks everything of §id§ again began: this one, or the last that did not end whole.
+	/// When the scan §id§ began: this one, or the last that did not end whole.
 	fn began(&self, id: &str) -> Result<SystemTime> {
 		let at = self.resume.join(id);
 		match std::fs::read_to_string(&at) {
@@ -120,14 +119,10 @@ impl Buyer for Buys {
 		self.listings.as_ref().map_or_else(Vec::new, Listings::vias)
 	}
 
-	fn quote(&self, def: &Definition, reach: Reach) -> Result<Quote> {
-		let study = gmaps_scan::load(def)?;
-		let held = (self.works)()?;
-		study.quote(&held, reach)?; // for the ages of what is held, which a quote since now serves none of
-		let searches = study.quote(&(self.works)()?.since(Some(SystemTime::now())), reach)?;
+	fn quote(&self, def: &Definition, reach: Reach, again: Again) -> Result<Quote> {
+		let searches = gmaps_scan::load(def)?.quote(&(self.works)()?.since(since(again)?), reach)?;
 		Ok(Quote {
 			searches,
-			oldest_days: held.age(Kind::Inventory).map(|a| a.oldest.as_secs_f64() / 86_400.),
 			vias: self
 				.vias()
 				.into_iter()
@@ -156,11 +151,7 @@ impl Buyer for Buys {
 	fn run(&self, def: &Definition, Order { reach, again, via }: Order, told: &mut dyn FnMut(Told)) -> Result<()> {
 		let _turn = self.turn.lock().map_err(|_| eyre!("an earlier run panicked: what it left half-bought is not known"))?;
 		let began = SystemTime::now();
-		let since = match again {
-			Again::Every => Some(self.began(&def.id())?),
-			Again::Older(d) => Some(SystemTime::now().checked_sub(d).ok_or_else(|| eyre!("{d:?} is before 1970"))?),
-			Again::Nothing => None,
-		};
+		let since = since(again)?;
 		let study = gmaps_scan::load(def)?;
 		let cache = Cache::open(&self.cache)?;
 		let mut bought = HashSet::new();
@@ -168,10 +159,6 @@ impl Buyer for Buys {
 		loop {
 			let asks = study.asks(&(self.works)()?.since(since), reach)?;
 			if asks.is_empty() {
-				if again == Again::Every {
-					let at = self.resume.join(def.id());
-					std::fs::remove_file(&at).wrap_err_with(|| format!("removing {}", at.display()))?;
-				}
 				return Ok(());
 			}
 			told(Told::Round {
@@ -187,6 +174,14 @@ impl Buyer for Buys {
 			}
 		}
 	}
+}
+
+/// Of what is held, what `again` leaves fetched before it, as lacking.
+fn since(again: Again) -> Result<Option<SystemTime>> {
+	Ok(match again {
+		Again::Older(d) => Some(SystemTime::now().checked_sub(d).ok_or_else(|| eyre!("{d:?} is before 1970"))?),
+		Again::Nothing => None,
+	})
 }
 
 #[cfg(test)]
@@ -310,7 +305,7 @@ mod tests {
 			again: Again::Nothing,
 			via,
 		};
-		let quote = buys.quote(&def, Reach { depth: 100, precision: 0, cut: 0 }).unwrap();
+		let quote = buys.quote(&def, Reach { depth: 100, precision: 0, cut: 0 }, Again::Nothing).unwrap();
 		let priced: Vec<(Via, bool)> = quote.vias.iter().map(|p| (p.via, p.units.is_ok())).collect();
 		assert_eq!(priced, [(Via::Places, false), (Via::DataForSeo, true)], "Places reads no further than 60");
 

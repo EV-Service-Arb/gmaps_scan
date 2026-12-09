@@ -32,7 +32,7 @@ use tokio::{
 };
 use v_utils::Timeframe;
 
-use crate::run::{Buyer, Order, Progress};
+use crate::run::{Again, Buyer, Order, Progress};
 
 /// A `Work` per build: the CLI's holds a sqlite connection, which does not cross threads.
 pub type Works = Arc<dyn Fn() -> Result<Work> + Send + Sync>;
@@ -128,15 +128,17 @@ pub fn serve(
 		)
 		.route(
 			"/quote/{category}/{location}",
-			post(move |UrlPath((c, l)): UrlPath<(String, String)>, headers: HeaderMap, Json(reach): Json<Reach>| {
-				let (pool, buyer, ours) = quoted.clone();
-				async move {
-					ours_only(&ours, &headers)?;
-					let (def, ..) = served(&pool, &(Some(c), l))?;
-					let quote = blocking(format!("pricing {}", def.name()), move || Ok(serde_json::to_vec(&buyer.quote(&def, reach)?)?)).await?;
-					Ok::<_, (StatusCode, String)>(json(quote))
-				}
-			}),
+			post(
+				move |UrlPath((c, l)): UrlPath<(String, String)>, headers: HeaderMap, Json((reach, again)): Json<(Reach, Again)>| {
+					let (pool, buyer, ours) = quoted.clone();
+					async move {
+						ours_only(&ours, &headers)?;
+						let (def, ..) = served(&pool, &(Some(c), l))?;
+						let quote = blocking(format!("pricing {}", def.name()), move || Ok(serde_json::to_vec(&buyer.quote(&def, reach, again)?)?)).await?;
+						Ok::<_, (StatusCode, String)>(json(quote))
+					}
+				},
+			),
 		)
 		.route(
 			"/run/{category}/{location}",

@@ -18,7 +18,8 @@
 //! Both fields are live at once, so a pairing is two choices in either order — which is what a step
 //! sequence could not do, having already spent the first choice by the time the second is on
 //! screen. Neither field loads anything on its own; Load spends the pair, and marks whichever
-//! field is still empty. Run buys the pair again, whole (`run`), then loads it. Both open on the active tab's.
+//! field is still empty. Both open on the active tab's. The circle a site frames is the panel's
+//! [`Frame`], beside what a pull reaches.
 //!
 //! [`NO_TRADE`] sits at the end of the category field rather than at its head: a city on its own is the
 //! cheap question, not the usual one, and the highlight opens on whatever a field's first row is.
@@ -28,7 +29,7 @@
 #[cfg(feature = "ssr")]
 use std::path::PathBuf;
 
-use ev_lib::uikit_leptos::{Button, ButtonVariant, Command, CommandEmpty, CommandInput, CommandItem, CommandList, Popover, PopoverContent, PopoverTrigger};
+use ev_lib::uikit_leptos::{Button, Command, CommandEmpty, CommandInput, CommandItem, CommandList, Popover, PopoverContent, PopoverTrigger};
 use gmaps_scan_core::{Area, Cover, Definition, rank::fold};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -52,7 +53,7 @@ const PICKER: &str = "absolute inset-x-0 top-12 z-9 mx-auto flex w-fit items-end
 /// Which set the picker is filtering, and so how many fields it puts up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pool {
-	/// The product served, as one field per axis and a radius. Loading the pair opens the tab.
+	/// The product served, as one field per axis. Loading the pair opens the tab.
 	Study,
 	/// The open tabs; loading one switches to it.
 	#[cfg(feature = "hydrate")]
@@ -212,15 +213,14 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 			let (t, l) = crate::map::at(state).unzip();
 			let shown = l.and_then(|l| state.locations.with_untracked(|v| v.iter().find(|(at, _)| *at == l).map(|(_, a)| a.clone())));
 			let trade = RwSignal::new(t);
-			let (site, radius) = (RwSignal::new(shown.clone()), RwSignal::new(shown.as_ref().map(cover)));
+			let site = RwSignal::new(shown);
 			let tried = RwSignal::new(false);
 			// the category field opens with the picker, so typing goes to it
 			let (what, place) = (RwSignal::new(true), RwSignal::new(false));
-			let spend = move |run: bool| match (trade.get_untracked(), site.get_untracked(), radius.get_untracked()) {
-				(Some(trade), Some(site), Some(radius)) => {
+			let load = move || match (trade.get_untracked(), site.get_untracked()) {
+				(Some(trade), Some(site)) => {
 					state.picker.set(None);
-					let area = framed(&site, radius).expect("a site is picked at a radius it takes");
-					crate::map::pick(state, trade, area, run);
+					crate::map::pick(state, trade, site, false);
 				}
 				_ => tried.set(true),
 			};
@@ -294,10 +294,9 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 												site.with(|p| p.as_ref().is_some_and(|p| same_site(p, &at)))
 											})
 											on_select=Callback::new(move |_| {
-												if radius.get_untracked().and_then(|r| framed(&a, r)).is_none() {
-													radius.set(Some(cover(&a)));
+												if !site.with_untracked(|p| p.as_ref().is_some_and(|p| same_site(p, &a))) {
+													site.set(Some(a.clone()));
 												}
-												site.set(Some(a.clone()));
 												place.set(false);
 												if trade.with_untracked(Option::is_none) {
 													what.set(true);
@@ -318,64 +317,7 @@ pub fn Picker(state: State, pool: Pool) -> impl IntoView {
 							<span class="truncate">{NEW_AREA}</span>
 						</CommandItem>
 					</Field>
-					<div class="row reach">
-						<label title="the circle the study frames: a city's Core or Hull, or a radius about its centre">
-							"radius"
-							<select
-								id="radius"
-								prop:disabled=move || site.with(Option::is_none)
-								on:change=move |ev| {
-									let v = event_target_value(&ev);
-									radius
-										.set(
-											Some(
-												match v.as_str() {
-													"core" => Cover::Core,
-													"hull" => Cover::Hull,
-													m => Cover::Radius(m.parse().expect("an option's value is its metres")),
-												},
-											),
-										);
-								}
-							>
-								{move || {
-									let Some(at) = site.get() else { return Vec::new() };
-									let mut km: Vec<f64> = KM.iter().map(|k| k * 1000.).collect();
-									for (_, a) in state.locations.get() {
-										if let (true, Cover::Radius(m)) = (same_site(&a, &at), cover(&a)) {
-											km.push(m);
-										}
-									}
-									km.sort_by(f64::total_cmp);
-									km.dedup();
-									let city = matches!(at, Area::City { .. });
-									[(city, Cover::Core, "core".to_owned()), (city, Cover::Hull, "hull".to_owned())]
-										.into_iter()
-										.filter(|(city, ..)| *city)
-										.map(|(_, c, v)| (c, v))
-										.chain(km.into_iter().map(|m| (Cover::Radius(m), m.to_string())))
-										.map(|(c, v)| {
-											view! {
-												<option value=v prop:selected=move || radius.get() == Some(c)>
-													{c.to_string()}
-												</option>
-											}
-										})
-										.collect::<Vec<_>>()
-								}}
-							</select>
-						</label>
-					</div>
-					<Button on_click=Callback::new(move |_| spend(false))>"Load"</Button>
-					<crate::run::Reaching state />
-					<Button
-						variant=ButtonVariant::Outline
-						title="buy everything this study is built from, whatever of it is held"
-						disabled=Signal::derive(move || trade.with(|t| matches!(t, Some(None))))
-						on_click=Callback::new(move |_| spend(true))
-					>
-						"Run"
-					</Button>
+					<Button on_click=Callback::new(move |_| load())>"Load"</Button>
 				</div>
 			}
 			.into_any()
@@ -451,6 +393,60 @@ pub fn Settings(state: State) -> impl IntoView {
 				state.settings.set(false);
 			}>"Close"</button>
 		</div>
+	}
+}
+
+/// The circle the active tab's study frames: a city's Core or Hull, or a radius about its centre. A
+/// pick reframes the tab in place.
+#[component]
+pub fn Frame(state: State) -> impl IntoView {
+	move || {
+		state.active.track();
+		state.tabs.track();
+		let (trade, l) = crate::map::at(state)?;
+		let at = state.locations.with(|v| v.iter().find(|(x, _)| *x == l).map(|(_, a)| a.clone()))?;
+		let mut km: Vec<f64> = KM.iter().map(|k| k * 1000.).collect();
+		for (_, a) in state.locations.get() {
+			if let (true, Cover::Radius(m)) = (same_site(&a, &at), cover(&a)) {
+				km.push(m);
+			}
+		}
+		km.sort_by(f64::total_cmp);
+		km.dedup();
+		let (now, city) = (cover(&at), matches!(at, Area::City { .. }));
+		let options = [(Cover::Core, "core".to_owned()), (Cover::Hull, "hull".to_owned())]
+			.into_iter()
+			.filter(|_| city)
+			.chain(km.into_iter().map(|m| (Cover::Radius(m), m.to_string())))
+			.map(|(c, v)| view! {
+				<option value=v selected=c == now>
+					{c.to_string()}
+				</option>
+			})
+			.collect_view();
+		let (at, trade) = (StoredValue::new(at), StoredValue::new(trade));
+		Some(view! {
+			<div class="row frame">
+				<label title="the circle the study frames: a city's Core or Hull, or a radius about its centre">
+					"radius"
+					<select
+						prop:disabled=move || state.running.get()
+						on:change=move |ev| {
+							let v = event_target_value(&ev);
+							let c = match v.as_str() {
+								"core" => Cover::Core,
+								"hull" => Cover::Hull,
+								m => Cover::Radius(m.parse().expect("an option's value is its metres")),
+							};
+							let area = framed(&at.get_value(), c).expect("a site is offered the frames it takes");
+							crate::map::pick(state, trade.get_value(), area, true);
+						}
+					>
+						{options}
+					</select>
+				</label>
+			</div>
+		})
 	}
 }
 

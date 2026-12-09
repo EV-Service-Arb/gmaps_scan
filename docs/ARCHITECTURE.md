@@ -195,13 +195,12 @@ A study run in the CLI's GUI is the CLI's pull of its whole `Definition`, of the
 settings' `listing` (Google Places, where it is one, until another is; on settings' `places_keys`), at the reach the GUI picks, settings'
 `depth`, `precision` and `cut` until it does (precision none: the lattice's own step), drawing the lattice at it
 out of the payload's tiles of every level and their demand. It buys what the cache
-lacks, and asks again of what it holds: everything, what is older than the GUI says, or nothing. It
+lacks, and asks again of what it holds: what is older than the GUI says, or nothing. It
 tells each round and each listing of it answered as it goes, by the tile of the node (`Ask::node`) it is asked
 from, so the GUI shows a pull tile by tile while it runs. A refusal's sentence is the map's notice.
 
-`Work::since` is the pull's: an answer fetched before it is lacking. Of a pull that asks everything again,
-the host keeps when the first since the study's last whole one began, and forgets it once one ends whole,
-so what a stopped pull paid for is served to its retry.
+`Work::since` is the pull's: an answer fetched before it is lacking. A refresh's is a window back from
+when it starts, so what a stopped one paid for is served to a retry within it.
 
 A fit harvests every version `Held::every` holds, each listing read off its key: its term, and the tile
 or the searcher's circle it is about; each is read in the context of the smallest area frame holding

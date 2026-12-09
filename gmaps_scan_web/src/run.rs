@@ -35,7 +35,7 @@ const STOPS: [(&str, u64); 15] = [
 pub trait Buyer: Send + Sync {
 	/// Who may answer a run here.
 	fn vias(&self) -> Vec<Via>;
-	fn quote(&self, def: &gmaps_scan_core::Definition, reach: Reach) -> eyre::Result<Quote>;
+	fn quote(&self, def: &gmaps_scan_core::Definition, reach: Reach, again: Again) -> eyre::Result<Quote>;
 	/// What `def` lacks at `order`'s reach, bought of its via, and its `again` of what is held; what came of
 	/// it is held once this returns. `told` hears it as it goes. A refusal's error is its sentence alone:
 	/// it is what the map's notice says.
@@ -79,7 +79,6 @@ pub enum Told {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Again {
-	Every,
 	/// Every one at least this old.
 	Older(Duration),
 	Nothing,
@@ -97,8 +96,6 @@ pub struct Order {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Quote {
 	pub searches: Searches,
-	/// Of the answers held, which the run is in place of. `None` for a study nothing is held of.
-	pub oldest_days: Option<f64>,
 	/// What it comes to of each who may answer it.
 	pub vias: Vec<Priced>,
 }
@@ -172,17 +169,16 @@ pub async fn timeframe(text: String) -> Result<Duration, ServerFnError> {
 }
 
 #[component]
-pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl IntoView {
-	let Quote { searches, oldest_days, vias } = quote;
+pub fn Confirm(state: State, at: (Option<String>, String), again: Again, quote: Quote) -> impl IntoView {
+	let Quote { searches, vias } = quote;
 	let title = StoredValue::new(match &at.0 {
-		Some(c) => format!("Run {c} in {}?", at.1),
-		None => format!("Run {}?", at.1),
+		Some(c) => format!("Pull {c} in {}?", at.1),
+		None => format!("Pull {}?", at.1),
 	});
-	let held = match oldest_days {
-		Some(d) => format!("What is held of it, the oldest {d:.0} d, is asked again"),
-		None => "Nothing is held of it".to_owned(),
-	};
-	let what = StoredValue::new(format!("{held}: {}.", searched(searches)));
+	let what = StoredValue::new(match again {
+		Again::Nothing => format!("What it lacks: {}.", searched(searches)),
+		Again::Older(_) => format!("What it lacks, and what of it is older than {}: {}.", state.older.get_untracked(), searched(searches)),
+	});
 	let at = StoredValue::new(at);
 	let vias = StoredValue::new(vias);
 	let buyable = move || state.via.get().is_some_and(|v| vias.with_value(|ps| ps.iter().any(|p| p.via == v && p.units.is_ok())));
@@ -236,7 +232,7 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 										<AlertDialogAction on_click=Callback::new(move |_| crate::map::run(
 											state,
 											at.get_value(),
-											Again::Every,
+											again,
 										))>"Buy"</AlertDialogAction>
 									}
 								})
@@ -373,18 +369,13 @@ pub fn Pull(state: State) -> impl IntoView {
 	let older = Memo::new(move |_| read.get().filter(|(of, _)| state.older.with(|t| t == of)).map(|(_, d)| d));
 	let old = move || older.get().and_then(Result::ok); // the input says what is wrong
 	Effect::new(move |_| state.older_s.set(old().map(|d| d.as_secs())));
-	let spendable = move || state.certain.get() && !state.running.get() && state.via.get().is_some();
-	// which button the run under way shows on; none for one the picker ran
+	let spendable = move || !state.running.get() && state.via.get().is_some();
+	// which button the run under way shows on
 	let pressed = RwSignal::new(None::<&'static str>);
-	Effect::new(move |_| {
-		if !state.running.get() {
-			pressed.set(None);
-		}
-	});
 	let pull = move |again, button| {
 		pressed.set(Some(button));
 		let at = crate::map::at(state).expect("shown under a study");
-		crate::map::run(state, at, again)
+		crate::map::quote(state, at, again)
 	};
 	let progress = move || {
 		let at = crate::map::at(state);
@@ -413,7 +404,7 @@ pub fn Pull(state: State) -> impl IntoView {
 				.sum();
 			(n > 0).then_some(n)
 		});
-		let busy = move |button| state.running.get() && pressed.get().unwrap_or(if lacking.is_some() { "pull" } else { "refresh" }) == button;
+		let busy = move |button| state.running.get() && pressed.get() == Some(button);
 		Some(view! {
 			<div id="pull">
 				<Reaching state />
@@ -509,7 +500,7 @@ pub fn Pull(state: State) -> impl IntoView {
 						.then(|| {
 							view! {
 								<div class="note">
-									"Spends what a run is billed: served without --spend-real-quota-i-am-human."
+									"Each pull is priced and confirmed first: served without --spend-real-quota-i-am-human."
 								</div>
 							}
 						})
