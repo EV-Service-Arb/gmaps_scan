@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 use browser_manipulation::{Launch, ProxySettings, Robot, Viewport};
 use futures_util::StreamExt;
 use gmaps_scan_core::{
+	Kind, Place,
 	pack::{Pack, PackAt},
-	scan::{Device, Place},
+	scan::Device,
 };
 use serde_json::Value;
 
@@ -46,7 +47,17 @@ pub(crate) struct Browser {
 	open: tokio::sync::Mutex<Open>,
 }
 impl Browser {
-	pub(crate) async fn pack(&self, PackAt { term, at, zoom, device, language, depth }: &PackAt) -> Result<Pack, Refused> {
+	pub(crate) async fn pack(
+		&self,
+		PackAt {
+			term,
+			at,
+			zoom,
+			device,
+			language,
+			depth,
+		}: &PackAt,
+	) -> Result<Pack, Refused> {
 		let mut open = self.open.lock().await;
 		if let Some(last) = open.last {
 			let jitter = Duration::from_millis(u64::from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970").subsec_millis()) * 2);
@@ -317,7 +328,10 @@ fn place(p: &Value) -> Result<Place, &'static str> {
 			Value::Null => 0, // Maps gives no count where nobody reviewed it
 			n => n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("its review count is not one")?,
 		},
-		category: p[13][0].as_str().map(str::to_owned),
+		kind: p[13][0].as_str().map(|label| Kind::Category { id: None, label: label.to_owned() }),
+		address: None,
+		website: None,
+		phone: None,
 		status: None,
 		id,
 	})

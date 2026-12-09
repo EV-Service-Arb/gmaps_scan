@@ -1,43 +1,49 @@
 //! A scan out of what the work dir's [`Held`] holds since it began ([`Work::since`]): what a run of it
-//! buys next, and what it reads. A scan asks every answer again, so what it is read from is only ever
-//! its own; a place's details are asked once, whenever.
+//! buys next, and what it reads. A scan asks every ordering again, so what it is read from is only ever
+//! its own; a place is described once, whenever, by a listing that described it or by its own ask.
 //!
 //! ```text
-//! Places ─┬─ asks ─ each point's search per term, short of its depth since the scan began; the details
-//!         │         of each place a whole search names, none held ─▶ the host buys them
-//!         └─ again, until none is lacking: whether a page is behind one is known once it is answered
+//! listing ─ asks ─ each point's listing per term, to its depth, since the scan began; each place a whole
+//!          │       listing names that nothing describes ─▶ the host buys them
+//!          └─ again, until none is lacking
 //! Maps pack ─ asks ─ each point's pack per term, to its depth, each place described in it
 //! ```
-use std::{collections::BTreeSet, time::UNIX_EPOCH};
+//!
+//! [`Held`]: crate::Held
+use std::{collections::BTreeMap, time::UNIX_EPOCH};
 
-use eyre::{Result, WrapErr, eyre};
+use eyre::{Result, WrapErr};
 use gmaps_scan_core::{
-	Ask,
-	scan::{Answer, Cells, MASK, PAGE, Place, Read, Setup, Source},
+	Around, Ask, Fields, Key, Listee, Listing, Place,
 	pack::{Pack, PackAt},
+	scan::{Answer, Cells, Read, Setup, Source},
 };
 
 use crate::{
 	poi,
-	work::{Kind, Work},
+	work::{Kind, Work, covers},
 };
 
 /// What a run of `setup` buys next.
 pub fn asks(setup: &Setup, work: &Work) -> Result<Vec<Lacking>> {
-	let (cells, mut lacking) = walk(setup, work)?;
+	let (cells, mut lacking, described) = walk(setup, work)?;
 	if let Source::MapsPack { .. } = setup.source {
 		return Ok(lacking);
 	}
-	for id in named(setup, &cells) {
-		let ask = Ask::details(id);
-		if work.answer(&ask)?.is_none() {
+	for (id, at) in named(setup, &cells) {
+		if !described.contains_key(id) && work.answer(&Key::Place { id: id.to_owned() })?.is_none() {
+			let ask = Ask::Place {
+				id: id.to_owned(),
+				at,
+				language: setup.language.clone(),
+			};
 			lacking.push(Lacking { ask, cell: None });
 		}
 	}
 	Ok(lacking)
 }
 
-/// One request a scan lacks, and the cell it answers: none for a place's details.
+/// One ask a scan lacks, and the cell it answers: none for a place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lacking {
 	pub ask: Ask,
@@ -45,138 +51,117 @@ pub struct Lacking {
 	pub cell: Option<(usize, usize)>,
 }
 
-/// Each search of `setup` whole since the scan began.
+/// Each ordering of `setup` whole since the scan began.
 pub fn cells(setup: &Setup, work: &Work) -> Result<Cells> {
 	Ok(walk(setup, work)?.0)
 }
 
-/// What `setup` holds: each search whole since the scan began, and the details held of the places they name.
+/// What `setup` holds: each ordering whole since the scan began, and the places they name described.
 pub fn read(setup: &Setup, work: &Work) -> Result<Read> {
-	let cells = cells(setup, work)?;
+	let (cells, _, described) = walk(setup, work)?;
 	Ok(Read {
 		setup: setup.clone(),
-		places: places(setup, &cells, work)?,
+		places: places(setup, &cells, described, work)?,
 		cells,
 	})
 }
 
-/// The details held of every place `cells` name: a scan's cells as its host kept them, whenever.
-pub fn places(setup: &Setup, cells: &Cells, work: &Work) -> Result<Vec<Place>> {
-	if let Source::MapsPack { .. } = setup.source {
-		return described(setup, cells, work);
-	}
+/// Every place `cells` name that is described: its own ask's answer, else the latest listing's.
+fn places(setup: &Setup, cells: &Cells, mut described: BTreeMap<String, (Place, u64)>, work: &Work) -> Result<Vec<Place>> {
 	let mut out = Vec::new();
-	for id in named(setup, cells) {
-		if let Some((answer, _)) = work.answer(&Ask::details(id))? {
-			out.push(place(&answer).wrap_err_with(|| format!("the details held of {id}"))?);
+	for (id, _) in named(setup, cells) {
+		match work.answer(&Key::Place { id: id.to_owned() })? {
+			Some((answer, _)) => out.push(serde_json::from_value(answer).wrap_err_with(|| format!("the place held as {id} is not one"))?),
+			None => out.extend(described.remove(id).map(|(p, _)| p)),
 		}
 	}
 	Ok(out)
 }
 
-/// Per term, per point, its answer when whole since the scan began; and the next page of every search
-/// that is not.
-fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>)> {
+/// Per term, per point, its answer when whole since the scan began; the ask of every one that is not; and
+/// each place a whole one describes, as the latest does.
+fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>, BTreeMap<String, (Place, u64)>)> {
 	setup.check()?;
-	let (points, pages) = (setup.points(), usize::from(setup.depth.div_euclid(PAGE)));
+	let points = setup.points();
 	let mut lacking = Vec::new();
 	let mut cells = vec![vec![None; points.len()]; setup.terms.len()];
+	let mut described: BTreeMap<String, (Place, u64)> = BTreeMap::new();
+	let mut describe = |place: Place, at: u64| match described.get(&place.id) {
+		Some((_, then)) if *then >= at => {}
+		_ => {
+			described.insert(place.id.clone(), (place, at));
+		}
+	};
 	for (t, term) in setup.terms.iter().enumerate() {
 		for p in setup.on() {
-			if let Some(ask) = pack(setup, term, points[p].at) {
-				match work.answer(&ask)?.filter(|(_, at)| work.fresh(*at)) {
-					Some((answer, at)) => {
-						cells[t][p] = Some(Answer {
-							ids: listed(answer)?.places.into_iter().map(|p| p.id).collect(),
-							fetched_s: at.duration_since(UNIX_EPOCH).wrap_err("fetched before 1970")?.as_secs(),
-						});
-					}
-					None => lacking.push(Lacking { ask, cell: Some((t, p)) }),
-				}
-				continue;
-			}
-			let s = poi::search_text(work, &setup.body(term, points[p].at), None, MASK, pages, Kind::Ordering)?;
-			let fresh = s.fresh();
-			if fresh == pages || (fresh > 0 && !s.pages[fresh - 1].more) {
-				let first = s.pages[0].at.duration_since(UNIX_EPOCH).wrap_err("fetched before 1970")?.as_secs();
-				cells[t][p] = Some(Answer {
-					ids: s.pages[..fresh].iter().flat_map(|pg| pg.hits.iter().map(|(id, _)| id.clone())).collect(),
-					fetched_s: first,
-				});
-			} else {
-				let ask = s.after(fresh).ok_or_else(|| eyre!("{term:?} at point {p} is short of its depth with no page behind it"))?.clone();
+			let ask = ask(setup, term, points[p].at);
+			let held = match &ask {
+				Ask::Pack(_) => work
+					.answer(&ask.key())?
+					.filter(|(_, at)| work.fresh(*at))
+					.map(|(answer, at)| -> Result<_> {
+						let pack: Pack = serde_json::from_value(answer).wrap_err("a Maps pack held is not one")?;
+						Ok((pack.places.into_iter().map(Listee::Place).collect::<Vec<_>>(), at))
+					})
+					.transpose()?,
+				Ask::Listing { listing, depth, fields, .. } => poi::Read::of(work, &Key::Listing(listing.clone()), Kind::Ordering)?
+					.filter(|r| r.fresh && covers(&r.listed, *depth, *fields))
+					.map(|r| (r.listed.places, r.at)),
+				Ask::Place { .. } | Ask::Keywords(_) => unreachable!("a cell asks a listing or a pack"),
+			};
+			let Some((listees, at)) = held else {
 				lacking.push(Lacking { ask, cell: Some((t, p)) });
-			}
-		}
-	}
-	Ok((cells, lacking))
-}
-
-/// The Maps pack `term` at `at` asks, when `setup` reads the Maps pack.
-fn pack(setup: &Setup, term: &str, at: [f64; 2]) -> Option<Ask> {
-	let Source::MapsPack { zoom, device, language } = &setup.source else { return None };
-	Some(Ask::Pack(PackAt {
-		term: term.to_owned(),
-		at,
-		zoom: *zoom,
-		device: *device,
-		language: language.clone(),
-		depth: setup.depth,
-	}))
-}
-
-/// Every place the packs of `cells` name, as the latest describes it.
-fn described(setup: &Setup, cells: &Cells, work: &Work) -> Result<Vec<Place>> {
-	let points = setup.points();
-	let mut out: Vec<(Place, u64)> = Vec::new();
-	for (t, term) in setup.terms.iter().enumerate() {
-		for (p, cell) in cells[t].iter().enumerate() {
-			let Some(cell) = cell else { continue };
-			let ask = pack(setup, term, points[p].at).expect("described only of a Maps pack scan");
-			let (answer, _) = work.answer(&ask)?.ok_or_else(|| eyre!("{term:?} at point {p} is a cell whose pack is not held"))?;
-			for place in listed(answer)?.places {
-				match out.iter_mut().find(|(o, _)| o.id == place.id) {
-					Some((o, at)) if *at < cell.fetched_s => (*o, *at) = (place, cell.fetched_s),
-					Some(_) => {}
-					None => out.push((place, cell.fetched_s)),
+				continue;
+			};
+			let fetched_s = at.duration_since(UNIX_EPOCH).wrap_err("fetched before 1970")?.as_secs();
+			cells[t][p] = Some(Answer {
+				ids: listees.iter().map(|l| l.id().to_owned()).collect(),
+				fetched_s,
+			});
+			for l in listees.into_iter().take(usize::from(setup.depth)) {
+				if let Listee::Place(place) = l {
+					describe(place, fetched_s);
 				}
 			}
 		}
 	}
-	Ok(out.into_iter().map(|(p, _)| p).collect())
+	Ok((cells, lacking, described))
 }
 
-fn listed(answer: serde_json::Value) -> Result<Pack> {
-	serde_json::from_value(answer).wrap_err("a Maps pack held is not one")
-}
-
-/// Every place the answers name, to the depth.
-fn named<'a>(setup: &Setup, cells: &'a Cells) -> BTreeSet<&'a str> {
-	cells
-		.iter()
-		.flatten()
-		.flatten()
-		.flat_map(|a| a.ids.iter().take(usize::from(setup.depth)).map(String::as_str))
-		.collect()
-}
-
-/// A Place Details answer at [`DETAILS_MASK`](gmaps_scan_core::scan::DETAILS_MASK).
-fn place(p: &serde_json::Value) -> Result<Place> {
-	let text = |v: &serde_json::Value| v["text"].as_str().map(str::to_owned);
-	let id = p["id"].as_str().ok_or_else(|| eyre!("no id: {p}"))?;
-	Ok(Place {
-		id: id.to_owned(),
-		name: text(&p["displayName"]).ok_or_else(|| eyre!("{id} has no name: {p}"))?,
-		at: [
-			p["location"]["latitude"].as_f64().ok_or_else(|| eyre!("{id} has no location: {p}"))?,
-			p["location"]["longitude"].as_f64().ok_or_else(|| eyre!("{id} has no location: {p}"))?,
-		],
-		rating: p["rating"].as_f64(),
-		reviews: match p.get("userRatingCount") {
-			None => 0, // Places leaves the count out where nobody reviewed it
-			Some(n) => u32::try_from(n.as_u64().ok_or_else(|| eyre!("{id}'s review count is {n}"))?)?,
+/// What `term` from `at` asks.
+fn ask(setup: &Setup, term: &str, at: [f64; 2]) -> Ask {
+	match &setup.source {
+		Source::Listing => Ask::Listing {
+			listing: Listing {
+				term: term.to_owned(),
+				around: Around::Near { at, radius_m: setup.reach_m() },
+				language: setup.language.clone(),
+			},
+			depth: setup.depth,
+			fields: Fields::Ids,
+			node: None,
 		},
-		category: text(&p["primaryTypeDisplayName"]),
-		status: p["businessStatus"].as_str().map(str::to_owned),
-	})
+		Source::MapsPack { zoom, device } => Ask::Pack(PackAt {
+			term: term.to_owned(),
+			at,
+			zoom: *zoom,
+			device: *device,
+			language: setup.language.clone(),
+			depth: setup.depth,
+		}),
+	}
+}
+
+/// Every place the answers name, to the depth, each with the first point it is named at.
+fn named<'a>(setup: &Setup, cells: &'a Cells) -> BTreeMap<&'a str, [f64; 2]> {
+	let points = setup.points();
+	let mut out = BTreeMap::new();
+	for term in cells {
+		for (p, a) in term.iter().enumerate() {
+			for id in a.iter().flat_map(|a| a.ids.iter().take(usize::from(setup.depth))) {
+				out.entry(id.as_str()).or_insert(points[p].at);
+			}
+		}
+	}
+	out
 }

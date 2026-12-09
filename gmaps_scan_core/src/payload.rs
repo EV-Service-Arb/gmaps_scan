@@ -23,7 +23,7 @@ pub struct Payload {
 	/// Absent when a location was opened without one. Everything above is the location's, comes out
 	/// of the statistical archive, and costs nothing to ask for.
 	pub trade: Option<Trade>,
-	/// Why the map is less than what was asked for — a spent day of Places quota, or searches the
+	/// Why the map is less than what was asked for — a refusal of whoever answers, or searches the
 	/// work dir does not hold and this build would not buy.
 	#[serde(default)]
 	pub notice: Option<Notice>,
@@ -58,7 +58,7 @@ pub struct Trade {
 	/// The inventory sweep's queries, most competitors on this map first.
 	pub queries: Vec<QueryOut>,
 	pub pois: Vec<PoiOut>,
-	/// Places searches the inventory sweep was answered with — what re-asking it buys again.
+	/// Listings the inventory sweep was answered with — what re-asking it buys again.
 	pub searches: usize,
 }
 
@@ -133,14 +133,21 @@ pub struct Poi {
 	pub lng: f64,
 	pub rating: Option<f64>,
 	pub n_rev: f64,
-	pub kind: String,
-	pub kind_label: String,
+	pub kind: Option<crate::Kind>,
 	pub web: String,
 	pub tel: String,
 	pub tier: String,
 	/// Unix seconds the freshest answer naming it was written. Provenance, like `imputed`: nothing is
 	/// evicted, so without it a map drawn from two-year-old competitors looks like one drawn this morning.
 	pub fetched_s: u64,
+}
+
+impl Poi {
+	/// What a map's category list files it under ([`crate::model::Category::kind`]): its kind's id, else its
+	/// label; empty for a place described as nothing.
+	pub fn category(&self) -> &str {
+		self.kind.as_ref().map_or("", |k| k.id().or(k.label()).expect("a kind is named by its id or its label"))
+	}
 }
 
 /// Where a study's searches are asked from: the nodes of its lattice that it reads.

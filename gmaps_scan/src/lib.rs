@@ -7,12 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eyre::{Result, WrapErr, bail, ensure};
 use gmaps_scan_core::{
-	Area, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, Reach, SamplingOut, Scale, Searches, TierOut,
+	Area, Around, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, Reach, SamplingOut, Scale, Searches,
+	TierOut,
 	model::CUTOFF,
 	payload,
 	rank::{self, Biz, Feats, Rank, Shop},
 };
-pub use gmaps_scan_sources::{Answered, Held, Ranking, Region, Work, scan};
+pub use gmaps_scan_sources::{Answered, Held, Ranking, Work, scan};
 use gmaps_scan_sources::{
 	Frame, GridSource, Ground, Lattice, grid, harvest,
 	lattice::{self, Tiles},
@@ -201,9 +202,9 @@ impl Study {
 				let missing: usize = inv.held.iter().map(|h| h.asks - h.held).sum();
 				let notice = (missing > 0).then(|| Notice {
 					text: match inv.pois.len() {
-						0 => format!("{missing} of the Places searches this study is built from hold nothing, and a pull buys them. {EMPTY}"),
+						0 => format!("{missing} of the listings this study is built from hold nothing, and a pull buys them. {EMPTY}"),
 						n => format!(
-							"{missing} of the Places searches this study is built from hold nothing, and a pull buys them. The {n} competitors on this map are the part of the sweep that is."
+							"{missing} of the listings this study is built from hold nothing, and a pull buys them. The {n} competitors on this map are the part of the sweep that is."
 						),
 					},
 					missing: Some(missing),
@@ -273,10 +274,7 @@ pub fn harvest(areas: &[Area], work: &Work) -> Result<Vec<Evidence>> {
 	let held = harvest::held(work)?;
 	let mut framed: Vec<(Frame, Vec<String>)> = Vec::new();
 	for area in areas {
-		let study = load(&Definition {
-			area: area.clone(),
-			category: None,
-		})?;
+		let study = load(&Definition { area: area.clone(), category: None })?;
 		let Ground { frame, .. } = lattice::ground(&study.def, study.grid.source, study.grid.vintage, work)?;
 		if framed.iter().any(|(f, _)| *f == frame) {
 			continue;
@@ -289,8 +287,8 @@ pub fn harvest(areas: &[Area], work: &Work) -> Result<Vec<Evidence>> {
 	let (all, mut outside) = (held.rankings.len(), 0);
 	for r in held.rankings {
 		let at = match r.from {
-			Region::Tile(b) => [(b.lat[0] + b.lat[1]) / 2., (b.lon[0] + b.lon[1]) / 2.],
-			Region::Node(at, _) => at,
+			Around::Tile(b) => [(b.lat[0] + b.lat[1]) / 2., (b.lon[0] + b.lon[1]) / 2.],
+			Around::Near { at, .. } => at,
 		};
 		match (0..framed.len())
 			.filter(|&i| framed[i].0.contains(at))
@@ -300,10 +298,7 @@ pub fn harvest(areas: &[Area], work: &Work) -> Result<Vec<Evidence>> {
 			None => outside += 1,
 		}
 	}
-	eprintln!(
-		"{all} orderings held, {outside} of them asked outside every area; {} pages asked after a first page no version held",
-		held.orphans
-	);
+	eprintln!("{all} orderings held, {outside} of them asked outside every area");
 	Ok(framed
 		.into_iter()
 		.zip(rankings)
@@ -372,9 +367,9 @@ struct Sampled {
 	tiles: Tiles,
 }
 
-/// One search per node and weighted term, from the node, at the lattice's bias.
-fn plan(c: &Category, s: &Sampled) -> Vec<(Ranking, Node, serde_json::Value)> {
-	probe::plan(&s.nodes, &texts(&terms(c)), s.lattice.bias_m())
+/// One listing per node and weighted term, near the node, at the lattice's bias.
+fn plan(c: &Category, s: &Sampled) -> Vec<Ask> {
+	probe::plan(&s.nodes, &texts(&terms(c)), s.lattice.bias_m(), c.country.language())
 }
 
 /// The grid and everything derived from it. Everything up to, and not including, the billed part.
@@ -520,7 +515,7 @@ fn observed(pois: &[Poi], nodes: &[[f64; 2]], rankings: &[Ranking], terms: &[(St
 	}
 	let by_id: std::collections::HashMap<&str, usize> = pois.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
 	for r in rankings {
-		let Region::Node(at, _) = r.from else { continue };
+		let Around::Near { at, .. } = r.from else { continue };
 		let (Some(n), Some((_, w))) = (nodes.iter().position(|o| *o == at), terms.iter().find(|(t, _)| *t == r.term)) else {
 			continue;
 		};

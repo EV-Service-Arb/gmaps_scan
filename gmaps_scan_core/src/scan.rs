@@ -19,14 +19,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	Ask, Invalid, LatLng,
-	definition::{ensure, sha256},
+	DEPTH_STEP, Invalid, LatLng, MAX_DEPTH, Place,
+	definition::{depth, ensure, language, sha256},
 };
 
-/// What Places hands back per page of a text search; the step of every depth.
-pub const PAGE: u8 = 20;
-/// Of a [`Source::MapsPack`] depth.
-pub const MAX_PACK_DEPTH: u8 = 100;
 /// Of [`Shape::Square`]'s side.
 pub const MAX_SIDE: u8 = 15;
 /// Of [`Shape::Rings`]: 1 + 3k(k + 1) points, 169 at 7.
@@ -43,12 +39,6 @@ pub const WEAK_ATRP: f64 = 10.;
 /// Judgment: a quadrant's pressure percentile under this is low.
 pub const LOW_PRESSURE: f64 = 50.;
 
-/// A text search from a point, ids only: Text Search Essentials (IDs Only), and the probe's mask, so a
-/// fit harvests a scan's answers as it does the probe's.
-pub const MASK: &str = "places.id,nextPageToken";
-/// What a rival's card reads: Place Details, Enterprise for the rating and its count.
-pub const DETAILS_MASK: &str = "id,displayName,location,rating,userRatingCount,primaryTypeDisplayName,businessStatus";
-
 const M_PER_DEG: f64 = 111_320.;
 
 /// Per term, per point of [`Setup::points`]: its answer; none where it is off or unanswered.
@@ -62,6 +52,8 @@ pub struct Setup {
 	pub target: Option<Target>,
 	/// Each asked as it is.
 	pub terms: Vec<String>,
+	/// ISO 639-1, as the terms are written.
+	pub language: String,
 	pub shape: Shape,
 	/// Between neighbouring points: along a row, or from one ring to the next.
 	pub spacing_m: u32,
@@ -100,22 +92,14 @@ impl Setup {
 		ensure(self.off.windows(2).all(|w| w[0] < w[1]), "the points off are not ascending, each once".to_owned())?;
 		ensure(self.off.last().is_none_or(|&i| usize::from(i) < n), format!("a point off is past the grid's {n}"))?;
 		ensure(self.off.len() < n, "every point is off".to_owned())?;
+		language(&self.language)?;
+		ensure(
+			depth(self.depth),
+			format!("an ordering is read by {DEPTH_STEP} to {MAX_DEPTH}: a depth of {} is not one", self.depth),
+		)?;
 		match &self.source {
-			Source::Places => ensure(
-				self.depth.is_multiple_of(PAGE) && (1..=3).contains(&self.depth.div_euclid(PAGE)),
-				format!("Places reads pages of {PAGE}, at most 3: a depth of {} is not one", self.depth),
-			),
-			Source::MapsPack { zoom, language, .. } => {
-				ensure((3..=21).contains(zoom), format!("a zoom of {zoom} is not 3 to 21"))?;
-				ensure(
-					language.len() == 2 && language.bytes().all(|b| b.is_ascii_lowercase()),
-					format!("{language:?} is not a language's two-letter code"),
-				)?;
-				ensure(
-					self.depth.is_multiple_of(PAGE) && (PAGE..=MAX_PACK_DEPTH).contains(&self.depth),
-					format!("the Maps pack is read by {PAGE} to {MAX_PACK_DEPTH}: a depth of {} is not one", self.depth),
-				)
-			}
+			Source::Listing => Ok(()),
+			Source::MapsPack { zoom, .. } => ensure((3..=21).contains(zoom), format!("a zoom of {zoom} is not 3 to 21")),
 		}
 	}
 
@@ -167,34 +151,29 @@ impl Setup {
 		(0..self.n()).filter(|i| self.off.binary_search(&u16::try_from(*i).expect("a grid is under 65 536 points")).is_err())
 	}
 
-	/// The searches a run asks: its first pages are certain, a page past them only once one says it is
-	/// behind. A Maps pack is one ask to its depth.
+	/// The orderings a run asks, one ask each to its depth; the places they name are asked after.
 	pub fn searches(&self) -> crate::Searches {
 		let first = self.on().count() * self.terms.len();
 		crate::Searches {
 			first,
 			expected: None,
-			at_most: match self.source {
-				Source::Places => first * usize::from(self.depth.div_euclid(PAGE)),
-				Source::MapsPack { .. } => first,
-			},
+			at_most: first,
 		}
 	}
 
-	/// What `term` from `at` asks first of Places: its first page, biased over the area a point stands for,
-	/// as a circle.
-	pub fn body(&self, term: &str, at: [f64; 2]) -> serde_json::Value {
+	/// The area a point stands for, as a circle's radius: what a listing from it reaches about.
+	pub fn reach_m(&self) -> f64 {
 		let radius = f64::from(self.spacing_m) / std::f64::consts::PI.sqrt();
-		serde_json::json!({
-			"textQuery": term,
-			"pageSize": PAGE,
-			"locationBias": {"circle": {"center": {"latitude": at[0], "longitude": at[1]}, "radius": (radius * 10.).round() / 10.}},
-		})
+		(radius * 10.).round() / 10.
 	}
 
 	/// Why two setups' points are not one another's, if they are not.
 	pub fn comparable(&self, then: &Self) -> Result<(), Incomparable> {
-		if self.source != then.source { Err(Incomparable::Source) } else { self.same_points(then) }
+		if (&self.source, &self.language) != (&then.source, &then.language) {
+			Err(Incomparable::Source)
+		} else {
+			self.same_points(then)
+		}
 	}
 
 	/// Why two setups' points, read to one depth, are not one another's whatever their sources.
@@ -235,17 +214,12 @@ pub enum Shape {
 #[schemars(rename = "ScanSource")]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Source {
-	/// Places Text Search with a `locationBias` circle at the point: the Places API's ordering, which
-	/// correlates with the local pack a customer sees in Maps and is not it.
-	Places,
+	/// A listing near the point ([`crate::Around::Near`]), of whichever [`crate::Via`] a run names: an
+	/// ordering that correlates with the local pack a customer sees in Maps and is not it.
+	Listing,
 	/// Maps' own listing centred on the point at `zoom` on `device`, ads left out
 	/// ([`crate::pack::PackAt`]), of whoever the host attached.
-	MapsPack {
-		zoom: u8,
-		device: Device,
-		/// ISO 639-1, as the terms are written.
-		language: String,
-	},
+	MapsPack { zoom: u8, device: Device },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -259,7 +233,7 @@ pub enum Device {
 /// A point of the grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
-	/// [lat, lon], rounded to 1e-7°: the body asked from it is the cache's key.
+	/// [lat, lon], rounded to 1e-7°: what is asked from it is the cache's key.
 	pub at: [f64; 2],
 	/// From the centre, flat about it.
 	pub east_m: f64,
@@ -290,26 +264,10 @@ pub enum Rank {
 /// One ordering, as answered at a point for a term.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 pub struct Answer {
-	/// Places' ids, in its order, to the depth.
+	/// In its order, to the depth.
 	pub ids: Vec<String>,
-	/// Unix seconds its first page was fetched.
+	/// Unix seconds it was fetched.
 	pub fetched_s: u64,
-}
-
-/// A place as a rival's card reads it.
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
-#[schemars(rename = "ScanPlace")]
-pub struct Place {
-	pub id: String,
-	pub name: String,
-	/// [lat, lon].
-	pub at: [f64; 2],
-	pub rating: Option<f64>,
-	pub reviews: u32,
-	/// Places' primary type, as Google names it.
-	pub category: Option<String>,
-	/// Places' `businessStatus`; none where it gives none.
-	pub status: Option<String>,
 }
 
 /// A scan as held: what each point answered for each term, and the places it names.
@@ -540,14 +498,4 @@ fn pearson(a: &[f64], b: &[f64]) -> Option<f64> {
 	let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
 	let (va, vb): (f64, f64) = (a.iter().map(|x| (x - ma).powi(2)).sum(), b.iter().map(|y| (y - mb).powi(2)).sum());
 	(va > 0. && vb > 0.).then(|| cov / (va * vb).sqrt())
-}
-
-impl Ask {
-	/// A place's details, as a rival's card reads them.
-	pub fn details(id: &str) -> Self {
-		Self::Details {
-			id: id.to_owned(),
-			mask: DETAILS_MASK.to_owned(),
-		}
-	}
 }

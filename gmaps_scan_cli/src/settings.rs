@@ -20,11 +20,13 @@ pub struct AppConfig {
 	pub queries_cache: PathBuf,
 	/// A Google Maps JavaScript API key, for the GUI's map.
 	pub maps_key: Option<String>,
-	/// A Places API key, which buys what a study run in the GUI lacks.
+	/// A Places API key: what a run Google Places answers is billed on.
 	pub places_key: Option<String>,
+	/// Who may answer a run's listings and places, the run naming one.
+	pub listing: Option<gmaps_scan_listing::Config>,
 	/// What answers a Maps pack scan's packs.
 	pub pack: Option<gmaps_scan_pack::Config>,
-	/// Pages of 20 each search of a run goes down, 1 to 3, until the GUI says otherwise.
+	/// Places down each listing of a run, 20 to 100 by 20, until the GUI says otherwise.
 	pub depth: u8,
 	/// A run's lattice step × 2^-precision, -2 to 2, until the GUI says otherwise.
 	#[serde(default)]

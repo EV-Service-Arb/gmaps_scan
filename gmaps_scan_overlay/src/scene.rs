@@ -190,11 +190,11 @@ pub fn dots(t: Traded, sel: &Selection, color: impl Fn(&PoiOut) -> String) -> St
 				.iter()
 				.position(|x| x.name == p.poi.tier)
 				.expect("the model rejected a payload whose tiers disagree");
-			let kind = match (p.poi.kind_label.as_str(), p.poi.kind.as_str()) {
-				("", "") => "no category",
-				("", k) => k,
-				(l, _) => l,
-			};
+			let kind = p
+				.poi
+				.kind
+				.as_ref()
+				.map_or("no category", |k| k.label().or(k.id()).expect("a kind is named by its id or its label"));
 			let w = t.weight(sel, i);
 			// area, not radius, follows the weight; a mark never shrinks out of sight
 			let scale = (if ti == 0 { 7. } else { 4.5 }) * w.sqrt().clamp(0.5, 2.);

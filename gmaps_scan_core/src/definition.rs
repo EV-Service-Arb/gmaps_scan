@@ -5,29 +5,23 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::ask::{DEPTH_STEP, MAX_DEPTH};
 pub use crate::payload::Scale;
-
-/// The one Places request a study is built from.
-pub const SEARCH_TEXT: &str = "https://places.googleapis.com/v1/places:searchText";
 
 /// Of an area's radius.
 pub const MAX_RADIUS_M: f64 = 50_000.;
 
-/// Places hands back no page past the third: past 60, only a finer [`Reach::precision`] finds more.
-pub const MAX_DEPTH: u8 = 3;
 /// Of [`Reach::precision`], either way.
 pub const MAX_PRECISION: i8 = 2;
 
-/// Of [`Ask::Details`]: a place's resource, its id after it.
-pub const PLACE: &str = "https://places.googleapis.com/v1/places/";
-
-/// How far a pull goes: how many pages of 20 each sweep search goes down, and its lattice's step
+/// How far a pull goes: how many places down each sweep listing is read, and its lattice's step
 /// × 2^-precision. A pull's, never a definition's: the same study is pulled at any reach.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reach {
-	/// Places bills per request, so a page of fewer than 20 costs what one of 20 does.
-	#[schemars(range(min = 1, max = 3))]
+	/// In [`DEPTH_STEP`]s; whoever answers refuses one it cannot read when quoted. Past what a tile's
+	/// listing holds, only a finer precision finds more.
+	#[schemars(range(min = 20, max = 100))]
 	pub depth: u8,
 	/// Dyadic, so the lattices nest; 0 is the lattice's own step.
 	#[schemars(range(min = -2, max = 2))]
@@ -36,17 +30,16 @@ pub struct Reach {
 }
 impl Reach {
 	pub fn check(&self) -> Result<(), Invalid> {
-		let depth = (1..=MAX_DEPTH).contains(&self.depth);
-		match depth && (-MAX_PRECISION..=MAX_PRECISION).contains(&self.precision) {
+		match depth(self.depth) && (-MAX_PRECISION..=MAX_PRECISION).contains(&self.precision) {
 			true => Ok(()),
 			false => Err(Invalid(format!(
-				"{self:?} is not a depth of 1 to {MAX_DEPTH} at a precision of ±{MAX_PRECISION}"
+				"{self:?} is not a depth of {DEPTH_STEP} to {MAX_DEPTH} by {DEPTH_STEP} at a precision of ±{MAX_PRECISION}"
 			))),
 		}
 	}
 }
 
-/// The searches a pull at a [`Reach`] buys.
+/// The asks a pull at a [`Reach`] buys, each a listing to its depth.
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 pub struct Searches {
@@ -57,71 +50,6 @@ pub struct Searches {
 	pub expected: Option<f64>,
 	/// Every tile to the precision, each to the depth.
 	pub at_most: usize,
-}
-
-/// A billed request a study, a scan or its host lacks: its host buys it, and keys it by its URL and body.
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-pub enum Ask {
-	/// [`SEARCH_TEXT`], POSTed.
-	Search {
-		/// `X-Goog-FieldMask`.
-		mask: String,
-		/// Sent verbatim: it is the key.
-		body: String,
-		/// The lattice node it is asked from, kept beside the answer, never in its key. None for a scan's
-		/// point, which no lattice may snap to.
-		node: Option<Node>,
-	},
-	/// A place's details: a GET of [`PLACE`] and its id.
-	Details { id: String, mask: String },
-	/// The Maps pack at a point, of whoever the host attached.
-	Pack(crate::pack::PackAt),
-	/// Keyword data, of whoever the host attached.
-	Keywords(crate::keywords::Ask),
-}
-impl Ask {
-	pub fn url(&self) -> String {
-		match self {
-			Self::Search { .. } => SEARCH_TEXT.to_owned(),
-			Self::Details { id, .. } => format!("{PLACE}{id}"),
-			Self::Pack(_) => "pack".to_owned(),
-			Self::Keywords(_) => "keywords".to_owned(),
-		}
-	}
-
-	/// What is sent: a search's body; nothing for a GET; a pack's or keywords' ask as itself.
-	pub fn body(&self) -> String {
-		match self {
-			Self::Search { body, .. } => body.clone(),
-			Self::Details { .. } => String::new(),
-			Self::Pack(_) | Self::Keywords(_) => {
-				let mut v = match self {
-					Self::Pack(a) => serde_json::to_value(a),
-					Self::Keywords(a) => serde_json::to_value(a),
-					_ => unreachable!("matched above"),
-				}
-				.expect("an ask serialises");
-				v.sort_all_objects(); // the key is this string, whatever order a consumer's serde_json keeps
-				v.to_string()
-			}
-		}
-	}
-
-	/// `X-Goog-FieldMask`; none for a pack's or keywords' ask.
-	pub fn mask(&self) -> &str {
-		match self {
-			Self::Search { mask, .. } | Self::Details { mask, .. } => mask,
-			Self::Pack(_) | Self::Keywords(_) => "",
-		}
-	}
-
-	pub fn node(&self) -> Option<Node> {
-		match self {
-			Self::Search { node, .. } => *node,
-			Self::Details { .. } | Self::Pack(_) | Self::Keywords(_) => None,
-		}
-	}
 }
 
 /// Where a search is asked from: a node of a sampling lattice.
@@ -359,8 +287,11 @@ pub struct Additional {
 pub struct Excluded {
 	/// Lowercase; a place whose name holds one.
 	pub words: Vec<String>,
-	/// Places types (`hardware_store`); a place whose primary type is one.
+	/// Places types (`hardware_store`); a place a Places type describes, as one of them.
 	pub types: Vec<String>,
+	/// Business Profile categories (`gcid:hardware_store`); a place a category describes, as one of them.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")] // none is what a category kept before it had them, so its address holds
+	pub categories: Vec<String>,
 }
 impl Excluded {
 	pub fn check(&self) -> Result<(), Invalid> {
@@ -374,6 +305,10 @@ impl Excluded {
 				format!("the excluded type {t:?} is not a Places type"),
 			)?;
 			ensure(!self.types[..i].contains(t), format!("the type {t:?} is excluded twice"))?;
+		}
+		for (i, c) in self.categories.iter().enumerate() {
+			ensure(c.starts_with("gcid:") && c.len() > 5, format!("the excluded category {c:?} is not a gcid"))?;
+			ensure(!self.categories[..i].contains(c), format!("the category {c:?} is excluded twice"))?;
 		}
 		Ok(())
 	}
@@ -441,6 +376,15 @@ pub enum Country {
 	FR,
 	US,
 }
+impl Country {
+	/// ISO 639-1: what a study there is asked in.
+	pub fn language(self) -> &'static str {
+		match self {
+			Self::FR => "fr",
+			Self::US => "en",
+		}
+	}
+}
 
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -484,6 +428,16 @@ pub fn keywords(raw: &[String]) -> Result<Vec<String>, Invalid> {
 pub(crate) fn sha256(v: &impl Serialize) -> String {
 	let bytes = serde_json::to_vec(v).expect("a definition serialises");
 	Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A listing's depth: [`DEPTH_STEP`] to [`MAX_DEPTH`] by [`DEPTH_STEP`].
+pub(crate) fn depth(d: u8) -> bool {
+	d.is_multiple_of(DEPTH_STEP) && (DEPTH_STEP..=MAX_DEPTH).contains(&d)
+}
+
+/// ISO 639-1.
+pub(crate) fn language(l: &str) -> Result<(), Invalid> {
+	ensure(l.len() == 2 && l.bytes().all(|b| b.is_ascii_lowercase()), format!("{l:?} is not a language's two-letter code"))
 }
 
 fn weight(w: f64) -> bool {

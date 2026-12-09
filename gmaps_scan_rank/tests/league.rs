@@ -3,9 +3,12 @@
 //! A cross-validation harness that silently trains on its own test set still produces a plausible
 //! table, and nothing downstream would notice. `FLAT`'s held-out likelihood has a closed form — the
 //! uniform answer — so it pins the harness rather than restating it.
-use gmaps_scan_core::rank::{K, N, Shop};
+use gmaps_scan_core::{
+	Around,
+	rank::{K, N, Shop},
+};
 use gmaps_scan_rank::{Linear, Observed, Strategy, cv, fit};
-use gmaps_scan_sources::{Ranking, Region};
+use gmaps_scan_sources::Ranking;
 
 /// What the corpus was drawn under. Distance is per km.
 const TRUE: [f64; N] = [0.5, 1.2, 1.5, -0.3, -0.4];
@@ -59,7 +62,7 @@ fn corpus(shops: &[Shop]) -> Vec<Ranking> {
 				.collect();
 			keyed.sort_by(|a, b| b.0.total_cmp(&a.0));
 			out.push(Ranking {
-				from: Region::Node(at, 3000.),
+				from: Around::Near { at, radius_m: 3000. },
 				term: term.to_owned(),
 				ids: keyed.iter().map(|(_, p)| p.id.clone()).collect(),
 			});

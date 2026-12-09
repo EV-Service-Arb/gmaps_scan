@@ -3,11 +3,11 @@
 use std::time::{Duration, SystemTime};
 
 use gmaps_scan::{Work, testing};
-use gmaps_scan_core::{Area, Ask, Country, Definition, MAX_DEPTH, Model, Payload, Reach, Sampling, Searches, grid::Bbox};
+use gmaps_scan_core::{Area, Ask, Country, Definition, Model, Payload, Reach, Sampling, Searches, grid::Bbox};
 
-use crate::{Answers, Dir, plumber};
+use crate::{Answers, Dir, described, listed, plumber, tile};
 
-const WHOLE: Reach = Reach { depth: MAX_DEPTH, precision: 0 };
+const WHOLE: Reach = Reach { depth: 60, precision: 0 };
 
 struct Pull {
 	dir: Dir,
@@ -48,28 +48,9 @@ impl Pull {
 	}
 }
 
-/// `n` places, each `<tag>-<i>`, and a page behind them when `more`.
-fn page(tag: &str, n: usize, more: bool) -> serde_json::Value {
-	let places: Vec<serde_json::Value> = (0..n)
-		.map(
-			|i| serde_json::json!({"id": format!("{tag}-{i}"), "displayName": {"text": "Plombier"}, "rating": 4.5, "location": {"latitude": testing::CENTER.lat, "longitude": testing::CENTER.lng}}),
-		)
-		.collect();
-	match more {
-		true => serde_json::json!({ "places": places, "nextPageToken": format!("{tag}+") }),
-		false => serde_json::json!({ "places": places }),
-	}
-}
-
-/// The rectangle a sweep search restricts to.
-fn rect(a: &Ask) -> Bbox {
-	let b: serde_json::Value = serde_json::from_str(&a.body()).unwrap();
-	let r = &b["locationRestriction"]["rectangle"];
-	let at = |c: &str, k: &str| r[c][k].as_f64().unwrap();
-	Bbox {
-		lat: [at("low", "latitude"), at("high", "latitude")],
-		lon: [at("low", "longitude"), at("high", "longitude")],
-	}
+/// `n` places, each `<tag>-<i>`, read to `depth`, more behind them when `more`.
+fn page(tag: &str, n: usize, depth: u8, more: bool) -> serde_json::Value {
+	listed((0..n).map(|i| described(&format!("{tag}-{i}"), "Plombier", 0)).collect(), depth, more)
 }
 
 fn inside(a: Bbox, b: Bbox) -> bool {
@@ -77,13 +58,10 @@ fn inside(a: Bbox, b: Bbox) -> bool {
 }
 
 fn stub() -> serde_json::Value {
-	serde_json::json!({
-		"id": "stub", "displayName": {"text": "Stub plombier"}, "rating": 4.5, "userRatingCount": 10,
-		"location": {"latitude": testing::CENTER.lat, "longitude": testing::CENTER.lng},
-	})
+	described("stub", "Stub plombier", 10)
 }
 
-/// Each round names what lies behind the last one's answers, until none is lacking; the study then
+/// Each round names what the last one's answers do not cover, until none is lacking; the study then
 /// opens whole, and is kept where `fit` harvests it.
 #[test]
 fn a_pull_is_asked_what_lies_behind_each_answer_until_none_is_lacking() {
@@ -92,23 +70,24 @@ fn a_pull_is_asked_what_lies_behind_each_answer_until_none_is_lacking() {
 
 	let first = p.asks(None, WHOLE);
 	assert!(!first.is_empty(), "nothing is held yet");
-	assert!(first.iter().all(|a| !a.body().contains("pageToken")), "a first page down each branch: {first:?}");
+	assert!(
+		first.iter().all(|a| matches!(a, Ask::Listing { depth: 60, .. })),
+		"one listing to the depth down each branch: {first:?}"
+	);
 	let lacking = p.build().notice.expect("a study lacking searches says so");
 	assert_eq!(lacking.missing, Some(first.len()), "{}", lacking.text);
 
 	for (i, a) in first.iter().enumerate() {
-		let mut answer = serde_json::json!({ "places": [stub()] });
-		if i == 0 {
-			answer["nextPageToken"] = "more".into();
-		}
-		p.held.answer(a, answer, now);
+		// the first held shallower than the pull reads, as one asked at a shallower reach is
+		let (depth, more) = if i == 0 { (20, true) } else { (60, false) };
+		p.held.answer(a, listed(vec![stub()], depth, more), now);
 	}
-	let [behind] = p
+	let [again] = p
 		.asks(None, WHOLE)
 		.try_into()
-		.unwrap_or_else(|a: Vec<Ask>| panic!("only the second page is behind what was answered: {a:?}"));
-	assert!(behind.body().contains(r#""pageToken":"more""#), "{behind:?}");
-	p.held.answer(&behind, serde_json::json!({ "places": [] }), now);
+		.unwrap_or_else(|a: Vec<Ask>| panic!("only the listing held shallower is asked again: {a:?}"));
+	assert_eq!(again, first[0]);
+	p.held.answer(&again, listed(vec![stub()], 60, false), now);
 	assert!(p.asks(None, WHOLE).is_empty(), "the sweep is held whole");
 
 	let built = p.build();
@@ -133,12 +112,9 @@ fn a_filing_moves_what_excluded_drops_and_keeps_nothing() {
 	assert_eq!(unpulled.lacking.first, p.asks(None, WHOLE).len(), "it lacks the whole first round");
 
 	let now = SystemTime::now();
-	let rental = serde_json::json!({
-		"id": "rental", "displayName": {"text": "Loxam location"}, "rating": 4.0, "userRatingCount": 3,
-		"location": {"latitude": testing::CENTER.lat, "longitude": testing::CENTER.lng},
-	});
+	let rental = described("rental", "Loxam location", 3);
 	for a in p.asks(None, WHOLE) {
-		p.held.answer(&a, serde_json::json!({ "places": [stub(), rental.clone()] }), now);
+		p.held.answer(&a, listed(vec![stub(), rental.clone()], 60, false), now);
 	}
 	let held = filing(&p);
 	assert_eq!(held.tiers.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Plombier"]);
@@ -153,34 +129,35 @@ fn a_filing_moves_what_excluded_drops_and_keeps_nothing() {
 	assert!(!p.dir.0.join(format!("studies/{}.json", p.def.id())).is_file(), "a preview keeps no definition");
 }
 
-/// The level-0 lattice at three pages is every search a pull ever asked, to the byte, so the cache
-/// keeps answering what was bought before depth and precision were a pull's to choose.
+/// The level-0 lattice's listings are held under these keys, to the byte, whatever the depth and the
+/// precision a pull reads them at: what the cache holds answers every pull of them.
 #[test]
 fn a_whole_pull_asks_what_was_always_asked() {
 	let p = Pull::new("pull_always");
-	let bodies: Vec<String> = p.asks(None, WHOLE).into_iter().map(|a| a.body()).collect();
-	insta::assert_snapshot!(bodies.join("\n"), @r#"
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7746101,"longitude":3.0674239},"low":{"latitude":45.7710169,"longitude":3.0622717}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7746101,"longitude":3.0725761},"low":{"latitude":45.7710169,"longitude":3.0674239}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7746101,"longitude":3.0777283},"low":{"latitude":45.7710169,"longitude":3.0725761}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7782034,"longitude":3.0622717},"low":{"latitude":45.7746101,"longitude":3.0571194}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7782034,"longitude":3.0674239},"low":{"latitude":45.7746101,"longitude":3.0622717}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7782034,"longitude":3.0725761},"low":{"latitude":45.7746101,"longitude":3.0674239}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7782034,"longitude":3.0777283},"low":{"latitude":45.7746101,"longitude":3.0725761}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7782034,"longitude":3.0828806},"low":{"latitude":45.7746101,"longitude":3.0777283}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7817966,"longitude":3.0622717},"low":{"latitude":45.7782034,"longitude":3.0571194}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7817966,"longitude":3.0674239},"low":{"latitude":45.7782034,"longitude":3.0622717}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7817966,"longitude":3.0725761},"low":{"latitude":45.7782034,"longitude":3.0674239}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7817966,"longitude":3.0777283},"low":{"latitude":45.7782034,"longitude":3.0725761}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7817966,"longitude":3.0828806},"low":{"latitude":45.7782034,"longitude":3.0777283}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7853899,"longitude":3.0622717},"low":{"latitude":45.7817966,"longitude":3.0571194}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7853899,"longitude":3.0674239},"low":{"latitude":45.7817966,"longitude":3.0622717}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7853899,"longitude":3.0725761},"low":{"latitude":45.7817966,"longitude":3.0674239}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7853899,"longitude":3.0777283},"low":{"latitude":45.7817966,"longitude":3.0725761}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7853899,"longitude":3.0828806},"low":{"latitude":45.7817966,"longitude":3.0777283}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7889831,"longitude":3.0674239},"low":{"latitude":45.7853899,"longitude":3.0622717}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7889831,"longitude":3.0725761},"low":{"latitude":45.7853899,"longitude":3.0674239}}},"pageSize":20,"textQuery":"Plombier"}
-	{"locationRestriction":{"rectangle":{"high":{"latitude":45.7889831,"longitude":3.0777283},"low":{"latitude":45.7853899,"longitude":3.0725761}}},"pageSize":20,"textQuery":"Plombier"}
+	let keys: Vec<String> = p.asks(None, WHOLE).into_iter().map(|a| a.key().to_string()).collect();
+	assert_eq!(keys, p.asks(None, Reach { depth: 20, precision: 1 }).into_iter().map(|a| a.key().to_string()).collect::<Vec<_>>());
+	insta::assert_snapshot!(keys.join("\n"), @r#"
+	{"around":{"tile":{"lat":[45.7710169,45.7746101],"lon":[3.0622717,3.0674239]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7710169,45.7746101],"lon":[3.0674239,3.0725761]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7710169,45.7746101],"lon":[3.0725761,3.0777283]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7746101,45.7782034],"lon":[3.0571194,3.0622717]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7746101,45.7782034],"lon":[3.0622717,3.0674239]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7746101,45.7782034],"lon":[3.0674239,3.0725761]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7746101,45.7782034],"lon":[3.0725761,3.0777283]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7746101,45.7782034],"lon":[3.0777283,3.0828806]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7782034,45.7817966],"lon":[3.0571194,3.0622717]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7782034,45.7817966],"lon":[3.0622717,3.0674239]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7782034,45.7817966],"lon":[3.0674239,3.0725761]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7782034,45.7817966],"lon":[3.0725761,3.0777283]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7782034,45.7817966],"lon":[3.0777283,3.0828806]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7817966,45.7853899],"lon":[3.0571194,3.0622717]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7817966,45.7853899],"lon":[3.0622717,3.0674239]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7817966,45.7853899],"lon":[3.0674239,3.0725761]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7817966,45.7853899],"lon":[3.0725761,3.0777283]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7817966,45.7853899],"lon":[3.0777283,3.0828806]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7853899,45.7889831],"lon":[3.0622717,3.0674239]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7853899,45.7889831],"lon":[3.0674239,3.0725761]}},"kind":"listing","language":"fr","term":"Plombier"}
+	{"around":{"tile":{"lat":[45.7853899,45.7889831],"lon":[3.0725761,3.0777283]}},"kind":"listing","language":"fr","term":"Plombier"}
 	"#);
 }
 
@@ -191,33 +168,36 @@ fn an_answer_fetched_before_since_is_lacking() {
 	let (then, now) = (SystemTime::now() - Duration::from_secs(3600), SystemTime::now());
 	let first = p.asks(None, WHOLE);
 	for a in &first {
-		p.held.answer(a, serde_json::json!({ "places": [stub()] }), then);
+		p.held.answer(a, listed(vec![stub()], 60, false), then);
 	}
 	assert!(p.asks(None, WHOLE).is_empty(), "held whole");
 	assert_eq!(p.asks(Some(now), WHOLE), first, "a pull since now re-asks everything fetched before it");
 	assert!(p.asks(Some(then), WHOLE).is_empty(), "and nothing fetched since");
 }
 
-/// Depth 1 buys a search's first page and nothing behind it; three pages it to its end.
+/// A pull at a depth buys each listing to it: one held shallower and cut short is asked again deeper, and
+/// one that ended answers any depth.
 #[test]
-fn depth_is_how_many_pages_a_search_goes_down() {
+fn depth_is_how_far_a_listing_reads() {
 	let p = Pull::new("pull_depth");
-	let (shallow, now) = (Reach { depth: 1, precision: 0 }, SystemTime::now());
+	let (shallow, now) = (Reach { depth: 20, precision: 0 }, SystemTime::now());
 	let first = p.asks(None, shallow);
-	assert_eq!(first, p.asks(None, WHOLE), "a first page is one at any depth");
+	assert_eq!(
+		first.iter().map(Ask::key).collect::<Vec<_>>(),
+		p.asks(None, WHOLE).iter().map(Ask::key).collect::<Vec<_>>(),
+		"the same listings at any depth"
+	);
 	for (i, a) in first.iter().enumerate() {
-		p.held.answer(a, page(&format!("{i}"), 20, true), now);
+		p.held.answer(a, page(&format!("{i}"), 20, 20, i != 0), now);
 	}
-	assert!(p.asks(None, shallow).is_empty(), "depth 1 buys nothing behind a first page");
-	for (n, more) in [(20, true), (5, false)] {
-		let behind = p.asks(None, WHOLE);
-		assert_eq!(behind.len(), first.len(), "a page behind each");
-		for (i, a) in behind.iter().enumerate() {
-			assert!(a.body().contains("pageToken"), "{a:?}");
-			p.held.answer(a, page(&format!("{i}.{n}"), n, more), now);
-		}
+	assert!(p.asks(None, shallow).is_empty(), "held to the shallow depth");
+	let deeper = p.asks(None, WHOLE);
+	assert_eq!(deeper.len(), first.len() - 1, "each cut short is asked again, the one that ended is not");
+	for (i, a) in deeper.iter().enumerate() {
+		assert!(matches!(a, Ask::Listing { depth: 60, .. }), "{a:?}");
+		p.held.answer(a, page(&format!("deep{i}"), 45, 60, false), now);
 	}
-	assert!(p.asks(None, WHOLE).is_empty(), "each search paged to its end");
+	assert!(p.asks(None, WHOLE).is_empty(), "each listing read to its end");
 }
 
 /// Precision 1 refines only the tiles a search was cut short in, into their quadrants: a tile whose
@@ -225,27 +205,30 @@ fn depth_is_how_many_pages_a_search_goes_down() {
 #[test]
 fn precision_refines_only_what_was_cut_short() {
 	let p = Pull::new("pull_precision");
-	let (fine, now) = (Reach { depth: 1, precision: 1 }, SystemTime::now());
+	let (fine, now) = (Reach { depth: 20, precision: 1 }, SystemTime::now());
 	let first = p.asks(None, fine);
-	assert_eq!(first, p.asks(None, WHOLE), "the roots are the level-0 lattice");
+	assert_eq!(
+		first.iter().map(Ask::key).collect::<Vec<_>>(),
+		p.asks(None, WHOLE).iter().map(Ask::key).collect::<Vec<_>>(),
+		"the roots are the level-0 lattice"
+	);
 	for (i, a) in first.iter().enumerate() {
-		p.held.answer(a, page(&format!("{i}"), 20, i == 0), now);
+		p.held.answer(a, page(&format!("{i}"), 20, 20, i == 0), now);
 	}
 	let quadrants = p.asks(None, fine);
 	assert_eq!(quadrants.len(), 4, "the one tile cut short, in four: {quadrants:?}");
-	let cut = rect(&first[0]);
+	let cut = tile(&first[0]);
 	for q in &quadrants {
-		let r = rect(q);
+		let r = tile(q);
 		assert!(inside(r, cut), "{r:?} is outside {cut:?}");
 		assert!(((r.lat[1] - r.lat[0]) * 2. - (cut.lat[1] - cut.lat[0])).abs() < 1e-6, "{r:?} is not a quadrant of {cut:?}");
 		assert!(((r.lon[1] - r.lon[0]) * 2. - (cut.lon[1] - cut.lon[0])).abs() < 1e-6, "{r:?} is not a quadrant of {cut:?}");
-		assert!(!q.body().contains("pageToken"));
 	}
 	for (i, q) in quadrants.iter().enumerate() {
-		p.held.answer(q, page(&format!("deep{i}"), 1, false), now);
+		p.held.answer(q, page(&format!("deep{i}"), 1, 20, false), now);
 	}
-	assert!(p.asks(None, fine).is_empty(), "every quadrant's search ended");
-	assert!(p.asks(None, Reach { depth: 1, precision: 2 }).is_empty(), "an ended tile answers its own quadrants");
+	assert!(p.asks(None, fine).is_empty(), "every quadrant's listing ended");
+	assert!(p.asks(None, Reach { depth: 20, precision: 2 }).is_empty(), "an ended tile answers its own quadrants");
 	let built = p.build();
 	assert!(built.notice.is_none(), "{:?}", built.notice);
 	let pois = built.trade.expect("competitors were found").pois;
@@ -257,22 +240,22 @@ fn precision_refines_only_what_was_cut_short() {
 #[test]
 fn a_coarser_pull_answers_the_lattice_under_it() {
 	let p = Pull::new("pull_coarse");
-	let (coarse, now) = (Reach { depth: 1, precision: -1 }, SystemTime::now());
+	let (coarse, now) = (Reach { depth: 20, precision: -1 }, SystemTime::now());
 	let (roots, level0) = (p.asks(None, coarse), p.asks(None, WHOLE));
 	assert!(roots.len() < level0.len(), "{} coarse tiles over {} of the lattice", roots.len(), level0.len());
 	for a in &level0 {
-		let t = rect(a);
-		let over = roots.iter().filter(|r| inside(t, rect(r))).count();
+		let t = tile(a);
+		let over = roots.iter().filter(|r| inside(t, tile(r))).count();
 		assert_eq!(over, 1, "{t:?} is under {over} coarse tiles");
 	}
 	for (i, a) in roots.iter().enumerate() {
-		p.held.answer(a, page(&format!("{i}"), 3, false), now);
+		p.held.answer(a, page(&format!("{i}"), 3, 20, false), now);
 	}
 	assert!(p.asks(None, WHOLE).is_empty(), "each tile of the lattice is answered by the ended one over it");
 	assert!(p.build().notice.is_none(), "the study is held whole");
 }
 
-/// A quote is what this round asks, up to every tile at the depth, and expects what is held to be
+/// A quote is what this round asks, up to every tile to the precision, and expects what is held to be
 /// asked again as it was answered.
 #[test]
 fn a_quote_is_what_is_certain_up_to_the_most_it_can_cost() {
@@ -285,31 +268,23 @@ fn a_quote_is_what_is_certain_up_to_the_most_it_can_cost() {
 		Searches {
 			first: n,
 			expected: None,
-			at_most: 3 * n
+			at_most: n
 		},
 		"nothing held"
 	);
-	assert_eq!(
-		p.quote(None, Reach { depth: 2, precision: 1 }).at_most,
-		n * (2 + 4 * 2),
-		"a tile and its quadrants, two pages each"
-	);
+	assert_eq!(p.quote(None, Reach { depth: 40, precision: 1 }).at_most, n * (1 + 4), "a tile and its quadrants");
 
 	let half = n.div_euclid(2);
 	for a in &first[..half] {
-		p.held.answer(a, page("half", 1, false), now);
+		p.held.answer(a, page("half", 1, 60, false), now);
 	}
 	let partly = p.quote(None, WHOLE);
 	assert_eq!(partly.first, n - half);
 	assert_eq!(partly.expected, Some((n - half) as f64), "a root nothing is held of costs what the held ones did");
 
-	p.held.answer(&first[half], page("long", 20, true), now);
+	p.held.answer(&first[half], page("long", 60, 60, true), now);
 	for a in &first[half + 1..] {
-		p.held.answer(a, page("rest", 1, false), now);
-	}
-	for (n, more) in [(20, true), (5, false)] {
-		let [behind] = p.asks(None, WHOLE).try_into().unwrap_or_else(|a: Vec<Ask>| panic!("one search goes on: {a:?}"));
-		p.held.answer(&behind, page(&format!("long{n}"), n, more), now);
+		p.held.answer(a, page("rest", 1, 60, false), now);
 	}
 	assert_eq!(
 		p.quote(None, WHOLE),
@@ -321,8 +296,10 @@ fn a_quote_is_what_is_certain_up_to_the_most_it_can_cost() {
 		"held whole"
 	);
 	let again = p.quote(Some(SystemTime::now()), WHOLE);
-	assert_eq!(again.first, n, "a re-ask asks every first page again");
-	assert_eq!(again.expected, Some((n + 2) as f64), "and is expected to cost what it was answered with");
-	assert_eq!(again.at_most, 3 * n);
-	assert_eq!(p.build().trade.expect("competitors were found").searches, n + 2);
+	assert_eq!(again.first, n, "a re-ask asks every listing again");
+	assert_eq!(again.expected, Some(n as f64), "and is expected to cost what it was answered with");
+	assert_eq!(again.at_most, n);
+	let finer = p.quote(Some(SystemTime::now()), Reach { depth: 60, precision: 1 });
+	assert_eq!(finer.expected, Some((n + 4) as f64), "the one cut short is expected to be refined into its quadrants");
+	assert_eq!(p.build().trade.expect("competitors were found").searches, n);
 }

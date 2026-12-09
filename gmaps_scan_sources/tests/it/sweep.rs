@@ -1,9 +1,9 @@
-//! The sweep asks each search of each node's tile, and takes the 60 results Google hands back as all
-//! there is.
+//! The sweep asks each term's listing of each node's tile, to the pull's depth, and takes what it lists as
+//! all there is at that precision.
 use gmaps_scan_core::{Category, Country, Excluded, Gcid, Keyword, Node};
 use gmaps_scan_sources::{Frame, Work, poi};
 
-use crate::{Answers, WHOLE};
+use crate::{Answers, WHOLE, listed};
 
 fn plumber() -> Category {
 	Category {
@@ -22,7 +22,7 @@ fn plumber() -> Category {
 	}
 }
 
-/// Three pages of twenty are all a search of a tile is asked for, full or not.
+/// A listing to the depth is all a tile is asked for at its precision, cut short or not.
 #[test]
 fn a_full_tile_is_asked_no_further() {
 	let dir = std::env::temp_dir().join(format!("gmaps_scan_test_full_{}", std::process::id()));
@@ -44,24 +44,17 @@ fn a_full_tile_is_asked_no_further() {
 			raw_m: 1400.,
 		})
 		.collect();
-	let mut asked = 0;
-	for page in 0..3 {
-		let asks = poi::cached(&plumber(), nodes.to_vec().into(), &frame, &work).unwrap().asks(WHOLE).unwrap();
-		assert_eq!(asks.len(), nodes.len(), "page {page} is asked of each tile");
-		asked += asks.len();
-		for (t, a) in asks.iter().enumerate() {
-			let places: Vec<_> = (0..20)
-				.map(|i| serde_json::json!({"id": format!("{t}-{page}-{i}"), "displayName": {"text": "Plomberie"}, "location": {"latitude": 45.77, "longitude": 3.08}}))
-				.collect();
-			let token = (page < 2).then(|| format!("{t}-{page}"));
-			held.answer(a, serde_json::json!({ "places": places, "nextPageToken": token }));
-		}
+	let asks = poi::cached(&plumber(), nodes.to_vec().into(), &frame, &work).unwrap().asks(WHOLE).unwrap();
+	assert_eq!(asks.len(), nodes.len(), "one listing of each tile");
+	for (t, a) in asks.iter().enumerate() {
+		let places: Vec<_> = (0..60).map(|i| crate::place(&format!("{t}-{i}"), "Plomberie", [45.77, 3.08], serde_json::Value::Null)).collect();
+		held.answer(a, listed(&places, true));
 	}
 	let inv = poi::cached(&plumber(), nodes.to_vec().into(), &frame, &work).unwrap();
-	assert!(inv.asks(WHOLE).unwrap().is_empty(), "{} more searches after three full pages", inv.asks(WHOLE).unwrap().len());
-	assert_eq!(inv.calls, asked);
-	assert_eq!(inv.pois.len(), asked * 20);
-	assert!(inv.held.iter().all(|h| (h.asks, h.held) == (1, 1)), "each tile's one first page is held");
+	assert!(inv.asks(WHOLE).unwrap().is_empty(), "{} more listings after one to the depth", inv.asks(WHOLE).unwrap().len());
+	assert_eq!(inv.calls, asks.len());
+	assert_eq!(inv.pois.len(), asks.len() * 60);
+	assert!(inv.held.iter().all(|h| (h.asks, h.held) == (1, 1)), "each tile's one listing is held");
 	if dir.exists() {
 		std::fs::remove_dir_all(&dir).unwrap();
 	}

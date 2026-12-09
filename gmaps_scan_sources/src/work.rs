@@ -1,6 +1,6 @@
 //! The work dir: bulk archives and what is derived from them, so a rerun costs nothing, and the
-//! studies built over it. A billed answer is never fetched here: it is what the host [`Held`] for an
-//! [`Ask`], bought by whoever buys.
+//! studies built over it. A billed answer is never fetched here: it is what the host [`Held`] under an
+//! ask's [`Key`], bought by whoever buys.
 //!
 //! Nothing here expires. An answer past the age its kind allows is still served and its age is
 //! reported, because the alternative — refetching — spends a day of quota to learn the same thing,
@@ -13,7 +13,7 @@ use std::{
 };
 
 use eyre::{Result, WrapErr, bail};
-use gmaps_scan_core::{Ask, Node, grid::Bbox};
+use gmaps_scan_core::{Fields, Key, Listed, Listee, Node, grid::Bbox};
 use sha2::{Digest, Sha256};
 
 const YEAR: Duration = Duration::from_secs(365 * 86_400);
@@ -59,8 +59,8 @@ pub struct Aged {
 
 /// The billed answers a study is built from, as its host holds them.
 pub trait Held {
-	/// The answer held for `ask`, and when it was fetched.
-	fn held(&self, ask: &Ask) -> Result<Option<(serde_json::Value, SystemTime)>>;
+	/// The answer held under `key`, and when it was fetched.
+	fn held(&self, key: &Key) -> Result<Option<(serde_json::Value, SystemTime)>>;
 	/// Every version held of every answer, each superseded one included: what a fit harvests.
 	// shortcut: the whole cache in memory at once; a visitor when it outgrows that
 	fn every(&self) -> Result<Vec<Answered>>;
@@ -68,11 +68,10 @@ pub trait Held {
 	fn nodes(&self, within: Bbox) -> Result<Vec<Node>>;
 }
 
-/// One version of a held answer: the URL and body it was asked with, as an [`Ask`]'s.
+/// One version of a held answer, and what it is held under.
 #[derive(Clone, Debug)]
 pub struct Answered {
-	pub url: String,
-	pub body: String,
+	pub key: Key,
 	pub answer: serde_json::Value,
 	pub at: SystemTime,
 }
@@ -114,8 +113,7 @@ impl Work {
 		&self.dir
 	}
 
-	/// Answers served for `kind`, paid or not — one per page, which is one unit of
-	/// `SearchTextRequestPerDayPerProject` whatever the mask.
+	/// Answers served for `kind`, paid or not.
 	pub(crate) fn calls(&self, kind: Kind) -> usize {
 		self.served.borrow().iter().filter(|(k, _)| *k == kind).count()
 	}
@@ -192,9 +190,16 @@ impl Work {
 		Ok(dst)
 	}
 
-	/// What [`Held`] holds for `ask`.
-	pub(crate) fn answer(&self, ask: &Ask) -> Result<Option<(serde_json::Value, SystemTime)>> {
-		self.held.held(ask)
+	/// What [`Held`] holds under `key`.
+	pub(crate) fn answer(&self, key: &Key) -> Result<Option<(serde_json::Value, SystemTime)>> {
+		self.held.held(key)
+	}
+
+	/// The listing held under `key`, and when it was fetched.
+	pub(crate) fn listed(&self, key: &Key) -> Result<Option<(Listed, SystemTime)>> {
+		self.answer(key)?
+			.map(|(a, at)| Ok((serde_json::from_value(a).wrap_err_with(|| format!("the answer held under {key} is no listing"))?, at)))
+			.transpose()
 	}
 
 	/// An answer fetched `at` is not before [`since`](Self::since).
@@ -229,6 +234,12 @@ impl std::fmt::Display for Aged {
 		write!(f, "oldest {:.1} d, median {:.1} d", days(self.oldest), days(self.median))
 	}
 }
+/// A listing held serves an ask to `depth` for `fields`: read as deep, or to its end, and described where a
+/// description is asked.
+pub(crate) fn covers(l: &Listed, depth: u8, fields: Fields) -> bool {
+	(!l.more || l.depth >= depth) && (fields == Fields::Ids || l.places.iter().all(|p| matches!(p, Listee::Place(_))))
+}
+
 fn mtime(p: &Path) -> Result<SystemTime> {
 	fs::metadata(p)?.modified().wrap_err_with(|| format!("{} has no mtime", p.display()))
 }

@@ -14,5 +14,5 @@ pub mod work;
 pub use frame::Frame;
 pub use grid::GridSource;
 pub use lattice::{Ground, Lattice};
-pub use poi::{Ranking, Region};
+pub use poi::Ranking;
 pub use work::{Answered, Held, Work};

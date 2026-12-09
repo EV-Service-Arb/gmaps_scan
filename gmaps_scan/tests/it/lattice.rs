@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gmaps_scan::{Work, testing};
-use gmaps_scan_core::{Area, Ask, Country, Cover, Definition, LatLng, Payload, Sampling};
+use gmaps_scan_core::{Area, Around, Ask, Country, Cover, Definition, LatLng, Payload, Sampling};
 
 use crate::{Answers, Dir, plumber};
 
@@ -61,7 +61,7 @@ impl Fixture {
 	}
 
 	fn asks(&self, def: &Definition) -> Vec<Ask> {
-		gmaps_scan::load(def).unwrap().asks(&self.work(), gmaps_scan_core::Reach { depth: gmaps_scan_core::MAX_DEPTH, precision: 0 }).unwrap()
+		gmaps_scan::load(def).unwrap().asks(&self.work(), gmaps_scan_core::Reach { depth: 60, precision: 0 }).unwrap()
 	}
 
 	fn build(&self, def: &Definition) -> Payload {
@@ -76,17 +76,17 @@ fn def(area: Area, traded: bool) -> Definition {
 	}
 }
 
-/// The node an ask stands on or restricts to, by its body.
+/// The node a listing stands near or lists the tile of.
 fn node_of(p: &Payload, a: &Ask) -> usize {
-	let b: serde_json::Value = serde_json::from_str(&a.body()).unwrap();
+	let Ask::Listing { listing, .. } = a else { panic!("a study asks listings: {a:?}") };
 	p.sampling
 		.nodes
 		.iter()
-		.position(|n| match (&b["locationBias"], &b["locationRestriction"]) {
-			(c, serde_json::Value::Null) => c["circle"]["center"] == serde_json::json!({"latitude": n.at[0], "longitude": n.at[1]}),
-			(_, r) => r["rectangle"]["low"] == serde_json::json!({"latitude": n.tile.lat[0], "longitude": n.tile.lon[0]}),
+		.position(|n| match listing.around {
+			Around::Near { at, .. } => at == n.at,
+			Around::Tile(t) => t == n.tile,
 		})
-		.unwrap_or_else(|| panic!("{} is asked from no node of the study", a.body()))
+		.unwrap_or_else(|| panic!("{} is asked from no node of the study", a.key()))
 }
 
 /// A city is the place the grid's inhabited cell nearest its point is in.
@@ -196,13 +196,7 @@ fn a_rings_point_stands_on_its_centre_and_on_rings_a_step_apart() {
 fn a_node_within_a_twentieth_of_a_step_of_a_held_one_is_that_one() {
 	let f = Fixture::new("nudged");
 	let first = def(point(testing::CENTER), true);
-	let shop = serde_json::json!({"places": [{
-		"id": "shop",
-		"displayName": {"text": "Plomberie"},
-		"location": {"latitude": testing::CENTER.lat, "longitude": testing::CENTER.lng},
-		"rating": 4.5,
-		"userRatingCount": 10,
-	}]});
+	let shop = crate::listed(vec![crate::described("shop", "Plomberie", 10)], 60, false);
 	for a in f.asks(&first) {
 		f.held.answer(&a, shop.clone(), SystemTime::now());
 	}
@@ -234,7 +228,7 @@ fn a_node_within_a_twentieth_of_a_step_of_a_held_one_is_that_one() {
 	assert!(same > 4, "{same} of {} nodes are the held lattice's", p.sampling.nodes.len());
 	for a in &asks {
 		let n = &p.sampling.nodes[node_of(&p, a)];
-		assert!(!held.sampling.nodes.iter().any(|h| h.at == n.at), "{} is held, and asked again", a.body());
+		assert!(!held.sampling.nodes.iter().any(|h| h.at == n.at), "{} is held, and asked again", a.key());
 	}
 }
 
@@ -255,7 +249,7 @@ fn sampling_reports_reuse_per_node() {
 	assert!(held.iter().all(|h| h.held == 0 && h.asks == 1), "one query, nothing held");
 
 	let then = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-	f.held.answer(&asks[0], serde_json::json!({"places": []}), then);
+	f.held.answer(&asks[0], crate::listed(Vec::new(), 60, false), then);
 	let after = f.build(&traded);
 	let n = node_of(&after, &asks[0]);
 	let held = after.sampling.held.as_ref().unwrap();

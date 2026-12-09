@@ -3,8 +3,11 @@
 pub mod fit;
 
 use eyre::{Result, ensure};
-use gmaps_scan_core::rank::{Biz, DIST, Feats, K, N, NAMES, REV, Shop};
-use gmaps_scan_sources::{Ranking, Region};
+use gmaps_scan_core::{
+	Around,
+	rank::{Biz, DIST, Feats, K, N, NAMES, REV, Shop},
+};
+use gmaps_scan_sources::Ranking;
 use indexmap::IndexMap;
 
 /// Five folds over ~200 orderings: a single 80/20 split leaves a test set too small to separate
@@ -45,7 +48,7 @@ pub trait Strategy {
 pub struct Ordering<'a> {
 	pub term: &'a str,
 	/// Folds split on this, so no node's competitor set or geometry crosses a fold boundary.
-	pub from: Region,
+	pub from: Around,
 	pub biz: Vec<Biz<'a>>,
 	pub ranked: usize,
 }
@@ -54,8 +57,8 @@ impl Ordering<'_> {
 	/// Where the searcher stood. `None` for a `locationRestriction` rectangle — nobody stands in one.
 	pub fn node(&self) -> Option<[f64; 2]> {
 		match self.from {
-			Region::Tile(_) => None,
-			Region::Node(at, _) => Some(at),
+			Around::Tile(_) => None,
+			Around::Near { at, .. } => Some(at),
 		}
 	}
 
@@ -160,7 +163,7 @@ pub struct Loss {
 	pub orderings: usize,
 }
 
-/// K-fold, split by [`Region`]: every ordering asked from one node shares that node's competitor set
+/// K-fold, split by where each was asked from: every ordering asked from one node shares that node's competitor set
 /// and its geometry, so splitting inside a node leaks the answer across the fold boundary. The fold
 /// is the region's position in order of first appearance, mod [`FOLDS`] — deterministic, so two runs
 /// of the table are comparable.
@@ -276,8 +279,8 @@ impl Observed {
 				continue;
 			}
 			let node = match r.from {
-				Region::Tile(_) => None,
-				Region::Node(at, _) => Some(at),
+				Around::Tile(_) => None,
+				Around::Near { at, .. } => Some(at),
 			};
 			let km = |i: usize| feats.at(&Biz::from(&shops[i]), &r.term, node)[DIST];
 			let far = seen.iter().map(|&i| km(i)).fold(0., f64::max);
@@ -288,8 +291,8 @@ impl Observed {
 			let mut idx = seen.clone();
 			for &i in pool[r.term.as_str()].iter().filter(|i| !seen.contains(i)) {
 				let reachable = match r.from {
-					Region::Tile(b) => (b.lat[0]..=b.lat[1]).contains(&shops[i].lat) && (b.lon[0]..=b.lon[1]).contains(&shops[i].lng),
-					Region::Node(..) => km(i) <= REACH * far,
+					Around::Tile(b) => (b.lat[0]..=b.lat[1]).contains(&shops[i].lat) && (b.lon[0]..=b.lon[1]).contains(&shops[i].lng),
+					Around::Near { .. } => km(i) <= REACH * far,
 				};
 				if reachable {
 					idx.push(i);
@@ -344,7 +347,7 @@ impl Strength for Fitted {
 /// One choice set, as positions into [`Observed::shops`] with the ranked ones first and in order.
 struct Set {
 	term: String,
-	from: Region,
+	from: Around,
 	idx: Vec<usize>,
 	ranked: usize,
 }
@@ -356,7 +359,7 @@ fn feats(places: &[String], shops: &[Shop]) -> Result<Feats> {
 }
 
 fn folds(all: &[Ordering]) -> Vec<usize> {
-	let mut seen: Vec<Region> = Vec::new();
+	let mut seen: Vec<Around> = Vec::new();
 	all.iter()
 		.map(|o| {
 			let g = seen.iter().position(|r| *r == o.from).unwrap_or_else(|| {

@@ -255,7 +255,10 @@ impl Overlay {
 		let mut sorted = pressure.clone();
 		sorted.sort_by(f64::total_cmp);
 		at.chunks_exact(2)
-			.map(|c| m.cell_at([c[0], c[1]], false).map(|i| sorted.partition_point(|v| *v <= pressure[i]) as f64 / sorted.len() as f64 * 100.))
+			.map(|c| {
+				m.cell_at([c[0], c[1]], false)
+					.map(|i| sorted.partition_point(|v| *v <= pressure[i]) as f64 / sorted.len() as f64 * 100.)
+			})
 			.collect()
 	}
 
@@ -268,7 +271,10 @@ impl Overlay {
 		let mut sorted = demand.to_vec();
 		sorted.sort_by(f64::total_cmp);
 		at.chunks_exact(2)
-			.map(|c| m.cell_at([c[0], c[1]], false).map(|i| sorted.partition_point(|v| *v <= demand[i]) as f64 / sorted.len() as f64 * 100.))
+			.map(|c| {
+				m.cell_at([c[0], c[1]], false)
+					.map(|i| sorted.partition_point(|v| *v <= demand[i]) as f64 / sorted.len() as f64 * 100.)
+			})
 			.collect()
 	}
 
@@ -443,7 +449,7 @@ impl Inner {
 		};
 		let cats = categories(t.trade);
 		self.scene.dots(&scene::dots(t, &sel, |p| {
-			cats.iter().find(|c| c.kind == p.poi.kind).expect("the list was built from these same pois").color.clone()
+			cats.iter().find(|c| c.kind == p.poi.category()).expect("the list was built from these same pois").color.clone()
 		}));
 	}
 

@@ -67,7 +67,7 @@ pub struct Selection {
 	pub tiers: Vec<String>,
 	/// One per `Trade::terms`: whether a competitor's contribution on that search sizes its mark.
 	pub terms: Vec<bool>,
-	/// The Places kinds shown (`Poi::kind`).
+	/// The kinds shown, by [`Category::kind`].
 	pub kinds: Vec<String>,
 }
 
@@ -547,7 +547,7 @@ impl<'a> Traded<'a> {
 	/// Whether competitor `i` is shown under `sel`: its tier and its kind both are.
 	pub fn counts(self, sel: &Selection, i: usize) -> bool {
 		let p = &self.trade.pois[i].poi;
-		sel.tiers.contains(&p.tier) && sel.kinds.contains(&p.kind)
+		sel.tiers.contains(&p.tier) && sel.kinds.iter().any(|k| k == p.category())
 	}
 
 	/// What competitor `i` scored on each of `Trade::terms`, on its tier's scale: weight × exp(score) ÷
@@ -918,10 +918,9 @@ pub fn haze(p: f64) -> f64 {
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Category {
-	/// Places `primaryType`, which the colour is keyed by.
+	/// A Places type or a Business Profile category, which the colour is keyed by; empty for a place
+	/// described as nothing, which is still on the map and still says so.
 	pub kind: String,
-	/// The Business Profile category Google displays. A place it typed as nothing is still on the
-	/// map and still says so.
 	pub label: String,
 	pub color: String,
 	/// Per tier, in the payload's order, so a panel can count only what is on screen.
@@ -935,15 +934,14 @@ pub fn categories(trade: &Trade) -> Vec<Category> {
 	let mut out: Vec<Category> = Vec::new();
 	for p in &trade.pois {
 		let ti = trade.tiers.iter().position(|t| t.name == p.poi.tier).expect("the model rejected a payload whose tiers disagree");
-		let i = match out.iter().position(|c| c.kind == p.poi.kind) {
+		let i = match out.iter().position(|c| c.kind == p.poi.category()) {
 			Some(i) => i,
 			None => {
 				out.push(Category {
-					kind: p.poi.kind.clone(),
-					label: match (p.poi.kind_label.as_str(), p.poi.kind.as_str()) {
-						("", "") => "no category".to_owned(),
-						("", k) => k.to_owned(),
-						(l, _) => l.to_owned(),
+					kind: p.poi.category().to_owned(),
+					label: match &p.poi.kind {
+						None => "no category".to_owned(),
+						Some(k) => k.label().or(k.id()).expect("a kind is named by its id or its label").to_owned(),
 					},
 					color: String::new(),
 					counts: vec![0; trade.tiers.len()],

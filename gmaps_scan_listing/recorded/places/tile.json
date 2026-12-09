@@ -1,0 +1,35 @@
+{
+ "places": [
+  {
+   "id": "ChIJdVN5ri8b90cRGUAYPR0VIZw",
+   "types": [
+    "plumber",
+    "general_contractor",
+    "home_goods_store",
+    "store",
+    "point_of_interest",
+    "service",
+    "establishment"
+   ],
+   "nationalPhoneNumber": "06 66 98 63 13",
+   "formattedAddress": "23 Rue Morel Ladeuil, 63000 Clermont-Ferrand, France",
+   "location": {
+    "latitude": 45.7752444,
+    "longitude": 3.0754289999999997
+   },
+   "rating": 4.9,
+   "websiteUri": "https://auvergne-technique-plomberie.fr/",
+   "businessStatus": "OPERATIONAL",
+   "userRatingCount": 47,
+   "displayName": {
+    "text": "Auvergne Technique Plomberie",
+    "languageCode": "fr"
+   },
+   "primaryTypeDisplayName": {
+    "text": "Plumber",
+    "languageCode": "en-US"
+   },
+   "primaryType": "plumber"
+  }
+ ]
+}

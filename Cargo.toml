@@ -4,6 +4,7 @@ members = [
     "gmaps_scan_cli",
     "gmaps_scan_core",
     "gmaps_scan_keywords",
+    "gmaps_scan_listing",
     "gmaps_scan_misc",
     "gmaps_scan_overlay",
     "gmaps_scan_pack",
@@ -45,6 +46,7 @@ flate2 = "1.1.11"
 futures-util = { version = "0.3.34", default-features = false }
 gmaps_scan = { path = "gmaps_scan", version = "0.1.0" }
 gmaps_scan_core = { path = "gmaps_scan_core", version = "0.1.0" }
+gmaps_scan_listing = { path = "gmaps_scan_listing", version = "0.1.0" }
 gmaps_scan_misc = { path = "gmaps_scan_misc", version = "0.1.0" }
 gmaps_scan_overlay = { path = "gmaps_scan_overlay", version = "0.1.0" }
 gmaps_scan_pack = { path = "gmaps_scan_pack", version = "0.1.0" }
@@ -92,7 +94,7 @@ wasm-bindgen-futures = "0.4.79"
 web-sys = { version = "0.3.106", features = ["Clipboard", "Document", "Element", "EventTarget", "HtmlElement", "HtmlInputElement", "EventSource", "KeyboardEvent", "MessageEvent", "Navigator", "Window"] }
 xdg = "3.0.0"
 
-# gmaps_scan_pack and gmaps_scan_keywords: DataForSEO over HTTPS, and Maps read in a headless Chromium of its own
+# gmaps_scan_listing, gmaps_scan_pack and gmaps_scan_keywords: Google Places and DataForSEO over HTTPS, and Maps read in a headless Chromium of its own
 browser_manipulation = "0.5.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] } # ring, not aws-lc: aws-lc-sys rebuilds a bundled C library per target dir

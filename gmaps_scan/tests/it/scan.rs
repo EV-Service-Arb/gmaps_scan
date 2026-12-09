@@ -2,15 +2,15 @@
 //! is, then read it. Offline, over answers handed in as a host would have bought them.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gmaps_scan::{Region, Work, scan, testing};
+use gmaps_scan::{Work, scan, testing};
 use gmaps_scan_core::{
-	Area, Ask, Country, Sampling,
-	scan::{Answer, Device, Incomparable, MASK, Rank, Read, Setup, Shape, Source, Target, Verdict},
+	Area, Around, Ask, Country, Fields, Listing, Place, Sampling,
 	pack::{Pack, PackAt},
+	scan::{Answer, Device, Incomparable, Rank, Read, Setup, Shape, Source, Target, Verdict},
 };
 use serde_json::json;
 
-use crate::{Answers, Dir};
+use crate::{Answers, Dir, described, listed, named};
 
 fn setup(depth: u8) -> Setup {
 	Setup {
@@ -25,7 +25,8 @@ fn setup(depth: u8) -> Setup {
 		center: testing::CENTER,
 		off: vec![8],
 		depth,
-		source: Source::Places,
+		language: "fr".into(),
+		source: Source::Listing,
 	}
 }
 
@@ -38,38 +39,36 @@ fn work(dir: &Dir, held: &Answers, since: SystemTime) -> Work {
 	Work::at(&dir.0, Box::new(held.clone())).since(Some(since))
 }
 
-fn ids(ids: &[&str]) -> serde_json::Value {
-	json!({ "places": ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>() })
+/// A listing to `depth` naming `ids` alone, all there is.
+fn ids(ids: &[&str], depth: u8) -> serde_json::Value {
+	listed(ids.iter().map(|id| named(id)).collect(), depth, false)
 }
 
-fn place(id: &str, name: &str) -> serde_json::Value {
-	json!({"id": id, "displayName": {"text": name}, "location": {"latitude": testing::CENTER.lat, "longitude": testing::CENTER.lng}, "rating": 4.5, "userRatingCount": 12})
-}
-
-/// Every point asked but those off, each term from the point itself — ids only, biased about it — and
-/// from no lattice node, so no study's lattice snaps to it.
+/// Every point asked but those off, each term near the point itself, ids only, to the depth — and from
+/// no lattice node, so no study's lattice snaps to it.
 #[test]
 fn a_scan_asks_each_point_on_for_each_term_ids_only() {
 	let (dir, held, s) = (Dir::new("scan_asks"), Answers::default(), setup(20));
-	let lacking = scan::asks(&s, &work(&dir, &held, SystemTime::now())).unwrap();
-	for l in &lacking {
-		let (t, p) = l.cell.expect("a search answers a cell");
-		let body: serde_json::Value = serde_json::from_str(&l.ask.body()).unwrap();
-		assert_eq!(body["textQuery"], s.terms[t].as_str());
-		assert_eq!(body["locationBias"]["circle"]["center"]["latitude"], s.points()[p].at[0]);
-	}
-	let asks = asks(&s, &work(&dir, &held, SystemTime::now()));
-	assert_eq!(asks.len(), 8 * 2, "{asks:?}");
-	assert_eq!(s.searches().first, asks.len());
 	let points = s.points();
-	for a in &asks {
-		assert_eq!(a.mask(), MASK);
-		assert_eq!(a.node(), None);
-		let body: serde_json::Value = serde_json::from_str(&a.body()).unwrap();
-		let c = &body["locationBias"]["circle"]["center"];
-		let at = [c["latitude"].as_f64().unwrap(), c["longitude"].as_f64().unwrap()];
-		assert_ne!(at, points[8].at, "a point off is never asked");
-		assert!(points.iter().any(|p| p.at == at), "{at:?} is a point of the grid");
+	let lacking = scan::asks(&s, &work(&dir, &held, SystemTime::now())).unwrap();
+	assert_eq!(lacking.len(), 8 * 2, "{lacking:?}");
+	assert_eq!(s.searches().first, lacking.len());
+	for l in &lacking {
+		let (t, p) = l.cell.expect("a listing answers a cell");
+		let Ask::Listing { listing, depth, fields, node } = &l.ask else { panic!("{:?}", l.ask) };
+		assert_eq!(
+			listing,
+			&Listing {
+				term: s.terms[t].clone(),
+				around: Around::Near {
+					at: points[p].at,
+					radius_m: s.reach_m()
+				},
+				language: "fr".into(),
+			}
+		);
+		assert_eq!((*depth, *fields, *node), (20, Fields::Ids, None));
+		assert_ne!(p, 8, "a point off is never asked");
 	}
 }
 
@@ -80,23 +79,28 @@ fn a_scan_asks_again_what_was_answered_before_it_began() {
 	let (dir, held, s) = (Dir::new("scan_again"), Answers::default(), setup(20));
 	let then = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
 	for a in asks(&s, &work(&dir, &held, then)) {
-		held.answer(&a, ids(&["rival"]), then);
+		held.answer(&a, ids(&["rival"], 20), then);
 	}
 	let began = then + Duration::from_secs(60);
 	let again = asks(&s, &work(&dir, &held, began));
-	assert_eq!(again.iter().filter(|a| matches!(a, Ask::Search { .. })).count(), 16, "every search again");
+	assert_eq!(again.iter().filter(|a| matches!(a, Ask::Listing { .. })).count(), 16, "every listing again");
 	assert!(scan::read(&s, &work(&dir, &held, began)).unwrap().cells.iter().flatten().all(Option::is_none));
-	for a in again.iter().filter(|a| matches!(a, Ask::Search { .. })) {
-		held.answer(a, ids(&["rival", "me"]), began + Duration::from_secs(1));
+	for a in again.iter().filter(|a| matches!(a, Ask::Listing { .. })) {
+		held.answer(a, ids(&["rival", "me"], 20), began + Duration::from_secs(1));
 	}
 	let left = asks(&s, &work(&dir, &held, began));
-	assert_eq!(left, [Ask::details("me"), Ask::details("rival")], "the details of what the answers name");
+	let seen = |id: &str| Ask::Place {
+		id: id.into(),
+		at: s.points()[0].at,
+		language: "fr".into(),
+	};
+	assert_eq!(left, [seen("me"), seen("rival")], "each place the answers name, from where it was first named");
 }
 
-/// Past the first page, a page is asked only once the one before it says one is behind it, and a
-/// search that ends short of the depth is whole.
+/// A listing held shallower than the scan's depth, and cut short, is asked again to it; one that ends
+/// short of the depth is whole.
 #[test]
-fn a_deeper_scan_pages_only_where_a_page_is_behind() {
+fn a_deeper_scan_asks_again_only_what_was_cut_short() {
 	let (dir, held, s) = (
 		Dir::new("scan_pages"),
 		Answers::default(),
@@ -108,17 +112,16 @@ fn a_deeper_scan_pages_only_where_a_page_is_behind() {
 	let now = SystemTime::now();
 	let first = asks(&s, &work(&dir, &held, now));
 	assert_eq!(first.len(), 8);
-	held.answer(&first[0], json!({"places": [{"id": "a"}], "nextPageToken": "T"}), now);
+	held.answer(&first[0], listed(vec![named("a")], 20, true), now);
 	for a in &first[1..] {
-		held.answer(a, ids(&["a"]), now);
+		held.answer(a, ids(&["a"], 40), now);
 	}
 	let behind = asks(&s, &work(&dir, &held, now));
-	let searches: Vec<&Ask> = behind.iter().filter(|a| matches!(a, Ask::Search { .. })).collect();
-	assert_eq!(searches.len(), 1, "{behind:?}");
-	assert!(searches[0].body().contains(r#""pageToken":"T""#));
-	held.answer(searches[0], ids(&["me"]), now);
+	let listings: Vec<&Ask> = behind.iter().filter(|a| matches!(a, Ask::Listing { .. })).collect();
+	assert_eq!(listings, [&first[0]], "{behind:?}");
+	held.answer(listings[0], ids(&["a", "me"], 40), now);
 	let read = scan::read(&s, &work(&dir, &held, now)).unwrap();
-	assert_eq!(read.rank("me", 0, 0), Some(Rank::At(2)), "the second page's first is 21st… of what Places handed back: 2nd here");
+	assert_eq!(read.rank("me", 0, 0), Some(Rank::At(2)));
 	assert_eq!(read.rank("me", 0, 1), Some(Rank::Past));
 }
 
@@ -170,18 +173,18 @@ fn a_scan_figures_as_documented() {
 }
 
 /// A scan's answers are harvested as orderings from a searcher at each point, so they train the model;
-/// a place's details held describe it.
+/// a place held describes it.
 #[test]
 fn a_scans_answers_are_harvested() {
 	let (dir, held, s) = (Dir::new("scan_harvest"), Answers::default(), setup(20));
 	testing::fixture(&dir.0).unwrap();
 	let now = SystemTime::now();
 	for a in asks(&s, &work(&dir, &held, now)) {
-		held.answer(&a, ids(&["rival", "me"]), now);
+		held.answer(&a, ids(&["rival", "me"], 20), now);
 	}
 	for a in asks(&s, &work(&dir, &held, now)) {
-		let Ask::Details { id, .. } = &a else { panic!("only details are left: {a:?}") };
-		held.answer(&a, place(id, "Plomberie"), now);
+		let Ask::Place { id, .. } = &a else { panic!("only places are left: {a:?}") };
+		held.answer(&a, crate::place(id, "Plomberie", 12), now);
 	}
 	assert_eq!(scan::read(&s, &work(&dir, &held, now)).unwrap().places.len(), 2);
 	let area = Area::Point {
@@ -192,37 +195,58 @@ fn a_scans_answers_are_harvested() {
 		sampling: Sampling::Lattice,
 	};
 	let e = gmaps_scan::harvest(&[area], &Work::at(&dir.0, Box::new(held.clone()))).unwrap();
-	let from: Vec<Region> = e.iter().flat_map(|e| &e.rankings).map(|r| r.from).collect();
+	let from: Vec<Around> = e.iter().flat_map(|e| &e.rankings).map(|r| r.from).collect();
 	assert_eq!(from.len(), 16, "{from:?}");
-	assert!(from.iter().all(|r| matches!(r, Region::Node(..))));
-	assert!(e[0].shops.iter().any(|s| s.id == "rival"), "the details held describe the rival");
+	assert!(from.iter().all(|r| matches!(r, Around::Near { .. })));
+	assert!(e[0].shops.iter().any(|s| s.id == "rival"), "the place held describes the rival");
+}
+
+/// A place a listing described, as DataForSEO's do, is described by it: nothing more is asked of it.
+#[test]
+fn a_place_a_listing_described_is_asked_no_further() {
+	let (dir, held, s) = (Dir::new("scan_described"), Answers::default(), setup(20));
+	let now = SystemTime::now();
+	for a in asks(&s, &work(&dir, &held, now)) {
+		held.answer(&a, listed(vec![described("rival", "Rival", 40), named("me")], 20, false), now);
+	}
+	let left = asks(&s, &work(&dir, &held, now));
+	assert_eq!(
+		left,
+		[Ask::Place {
+			id: "me".into(),
+			at: s.points()[0].at,
+			language: "fr".into(),
+		}],
+		"only the place no listing described"
+	);
+	let read = scan::read(&s, &work(&dir, &held, now)).unwrap();
+	assert_eq!(read.places.iter().map(|p| (p.id.as_str(), p.reviews)).collect::<Vec<_>>(), [("rival", 40)]);
 }
 
 fn maps(depth: u8) -> Setup {
 	Setup {
-		source: Source::MapsPack {
-			zoom: 15,
-			device: Device::Mobile,
-			language: "fr".into(),
-		},
+		source: Source::MapsPack { zoom: 15, device: Device::Mobile },
 		..setup(depth)
 	}
 }
 
-fn packed(id: &str, name: &str) -> gmaps_scan_core::scan::Place {
-	gmaps_scan_core::scan::Place {
+fn packed(id: &str, name: &str) -> Place {
+	Place {
 		id: id.into(),
 		name: name.into(),
 		at: [45.75, 4.84],
+		address: None,
 		rating: Some(4.8),
 		reviews: 312,
-		category: Some("Plumber".into()),
+		website: None,
+		phone: None,
 		status: None,
+		kind: Some(gmaps_scan_core::Kind::Category { id: None, label: "Plumber".into() }),
 	}
 }
 
 /// A Maps pack scan asks one pack per cell to its depth, centred on the point, and reads its order from
-/// it, each place as the pack describes it: it asks no place's details.
+/// it, each place as the pack describes it: it asks no place.
 #[test]
 fn a_maps_pack_scan_reads_the_pack_one_ask_per_cell() {
 	let (dir, held, s) = (Dir::new("scan_maps"), Answers::default(), maps(20));
@@ -284,11 +308,7 @@ fn two_sources_agree_as_spearman_over_the_points_both_answered() {
 	assert_eq!(places.agreement(&read(wider, &[1]), "me"), Err(Incomparable::Grid));
 	assert!(
 		Setup {
-			source: Source::MapsPack {
-				zoom: 25,
-				device: Device::Desktop,
-				language: "fr".into()
-			},
+			source: Source::MapsPack { zoom: 25, device: Device::Desktop },
 			..setup(20)
 		}
 		.check()

@@ -1,52 +1,45 @@
 //! Asking Google the study's own question, from where a searcher would stand.
 //!
-//! The inventory sweep restricts to a rectangle, which no searcher stands in — so it says nothing
-//! about how far a customer will look. The probe biases a circle around a node instead, and that is
-//! the only observation that identifies the distance coefficient.
+//! The inventory sweep restricts to a tile, which no searcher stands in — so it says nothing about how
+//! far a customer will look. The probe lists near a node instead, and that is the only observation that
+//! identifies the distance coefficient.
 //!
-//! The mask is `places.id,nextPageToken`: both are Text Search Essentials (IDs only), which the
-//! free monthly allowance covers. Every attribute joins by id from the inventory already fetched.
+//! Ids only: every attribute joins by id from the inventory already fetched.
 use std::time::SystemTime;
 
 use eyre::Result;
-use gmaps_scan_core::{Ask, HeldOut, Node, scan::MASK};
+use gmaps_scan_core::{Around, Ask, DEPTH_STEP, Fields, HeldOut, Key, Listing, Node};
 
 use crate::{
-	poi::{self, Ranking, Region},
-	work::{Kind, Work},
+	poi::{self, Ranking},
+	work::{Kind, Work, covers},
 };
 
-/// One page of 20. The partial likelihood scores the top 5 and the page's own tail is the
-/// denominator, so a second page doubles the call count to lengthen a list nobody's choice turns
-/// on — and `SearchTextRequestPerDayPerProject` defaults to 100, which one page per node fits.
-const PAGES: usize = 1;
+/// One step of the list. The partial likelihood scores the top 5 and the list's own tail is the
+/// denominator, so a deeper read lengthens a list nobody's choice turns on.
+const DEPTH: u8 = DEPTH_STEP;
 
-/// The request plan: one search per (node, term). Pure, so the fit can look each one up in the cache
-/// without a key.
-pub fn plan(nodes: &[Node], terms: &[String], radius_m: f64) -> Vec<(Ranking, Node, serde_json::Value)> {
+/// The request plan: one listing per (node, term). Pure, so the fit can look each one up without a key.
+pub fn plan(nodes: &[Node], terms: &[String], radius_m: f64, language: &str) -> Vec<Ask> {
 	let mut out = Vec::with_capacity(nodes.len() * terms.len());
 	for node in nodes {
 		for term in terms {
-			let body = serde_json::json!({
-				"textQuery": term,
-				"pageSize": 20,
-				"locationBias": {"circle": {"center": {"latitude": node.at[0], "longitude": node.at[1]}, "radius": radius_m}},
-			});
-			out.push((
-				Ranking {
-					from: Region::Node(node.at, radius_m),
+			out.push(Ask::Listing {
+				listing: Listing {
 					term: term.clone(),
-					ids: Vec::new(),
+					around: Around::Near { at: node.at, radius_m },
+					language: language.to_owned(),
 				},
-				*node,
-				body,
-			));
+				depth: DEPTH,
+				fields: Fields::Ids,
+				node: Some(*node),
+			});
 		}
 	}
 	out
 }
 
-/// One search of the plan, out of what is held.
+/// One listing of the plan, out of what is held.
 pub enum Asked {
 	/// Its ordering, possibly of nothing, and when it was fetched.
 	Held(Ranking, SystemTime),
@@ -55,25 +48,30 @@ pub enum Asked {
 }
 
 /// The plan, in its order, out of what the work dir's `Held` holds.
-pub fn cached(work: &Work, plan: &[(Ranking, Node, serde_json::Value)]) -> Result<Vec<Asked>> {
+pub fn cached(work: &Work, plan: &[Ask]) -> Result<Vec<Asked>> {
 	plan.iter()
-		.map(|(r, node, body)| {
-			let s = poi::search_text(work, body, Some(*node), MASK, PAGES, Kind::Ordering)?;
-			Ok(match s.pages.first().filter(|p| p.fresh) {
-				Some(p) => Asked::Held(
-					Ranking {
-						ids: p.hits.iter().map(|(id, _)| id.clone()).collect(),
-						..r.clone()
-					},
-					p.at,
-				),
-				None => Asked::Lacking(s.after(0).expect("a search's first page is held or behind").clone()),
-			})
+		.map(|ask| {
+			let Ask::Listing { listing, depth, fields, .. } = ask else {
+				unreachable!("the probe plans listings")
+			};
+			Ok(
+				match poi::Read::of(work, &Key::Listing(listing.clone()), Kind::Ordering)?.filter(|r| r.fresh && covers(&r.listed, *depth, *fields)) {
+					Some(r) => Asked::Held(
+						Ranking {
+							from: listing.around,
+							term: listing.term.clone(),
+							ids: r.listed.places.iter().take(usize::from(*depth)).map(|p| p.id().to_owned()).collect(),
+						},
+						r.at,
+					),
+					None => Asked::Lacking(ask.clone()),
+				},
+			)
 		})
 		.collect()
 }
 
-/// Of each node's `terms` searches in `asked`, the plan's own order, what is held.
+/// Of each node's `terms` listings in `asked`, the plan's own order, what is held.
 pub fn held(asked: &[Asked], terms: usize) -> Vec<HeldOut> {
 	asked
 		.chunks(terms)

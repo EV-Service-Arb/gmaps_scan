@@ -1,8 +1,8 @@
 #![feature(default_field_values)]
 #![doc = include_str!("../README.md")]
 
+mod buy;
 mod cache;
-mod places;
 mod settings;
 
 use std::{
@@ -71,13 +71,17 @@ enum Cmd {
 		spend_real_quota_i_am_human: bool,
 	},
 	/// Rank a business at every point of a grid around it, for a few terms: what the scan holds since
-	/// its run began, and with `--buy` what it lacks bought of Google Places at settings' `places_key`
+	/// its run began, and with `--buy` what it lacks bought of `--via` (a Maps pack scan's packs of
+	/// settings' `pack`)
 	Scan {
 		/// The scan's setup, as `schema scan` describes it
 		setup: PathBuf,
 		/// Buy what the scan lacks; without it, say what that is
 		#[arg(long)]
 		buy: bool,
+		/// Who answers its listings and places: `places` or `data_for_seo`
+		#[arg(long)]
+		via: Option<gmaps_scan_core::Via>,
 		/// Write what the scan read, as JSON
 		#[arg(short, long)]
 		out: Option<PathBuf>,
@@ -115,6 +119,18 @@ fn main() -> Result<()> {
 		move || -> Result<Work> { Ok(Work::at(&dir, Box::new(cache::Cache::open(&cfg.queries_cache)?)).policy((&cfg.age).into())) }
 	};
 	let work = works()?;
+	let buys = |works: gmaps_scan_web::Works| -> Result<buy::Buys> {
+		Ok(buy::Buys {
+			listings: cfg.listing.clone().map(gmaps_scan_listing::Listings::try_from).transpose().wrap_err("settings' `listing`")?,
+			packs: cfg.pack.clone().map(gmaps_scan_pack::Packs::try_from).transpose().wrap_err("settings' `pack`")?,
+			key: cfg.places_key.clone(),
+			rt: tokio::runtime::Builder::new_current_thread().enable_all().build()?,
+			cache: cfg.queries_cache.clone(),
+			resume: work.path().join("resume"),
+			works,
+			turn: Mutex::default(),
+		})
+	};
 	match cli.cmd {
 		Cmd::Config { .. } => unreachable!("handled above, and `handle_settings_command` exits"),
 		Cmd::Schema { doc } => {
@@ -158,14 +174,7 @@ fn main() -> Result<()> {
 				precision: cfg.precision,
 			};
 			reach.check().wrap_err("settings' depth and precision")?;
-			let buyer = Arc::new(places::Places {
-				key: cfg.places_key,
-				pack: cfg.pack,
-				cache: cfg.queries_cache,
-				resume: work.path().join("resume"),
-				works: works.clone(),
-				turn: Mutex::default(),
-			});
+			let buyer = Arc::new(buys(works.clone())?);
 			gmaps_scan_web::serve(
 				SocketAddr::from(([127, 0, 0, 1], port)),
 				site,
@@ -181,18 +190,10 @@ fn main() -> Result<()> {
 				open,
 			)
 		}
-		Cmd::Scan { setup, buy, out } => {
+		Cmd::Scan { setup, buy, via, out } => {
 			let setup: gmaps_scan_core::scan::Setup = serde_json::from_slice(&std::fs::read(&setup).wrap_err_with(|| format!("reading {}", setup.display()))?)
 				.wrap_err_with(|| format!("{} is not a scan's setup", setup.display()))?;
-			let places = places::Places {
-				key: cfg.places_key,
-				pack: cfg.pack,
-				cache: cfg.queries_cache,
-				resume: work.path().join("resume"),
-				works: Arc::new(works),
-				turn: Mutex::default(),
-			};
-			let read = places.scan(&setup, buy)?;
+			let read = buys(Arc::new(works))?.scan(&setup, buy, via)?;
 			print!("{}", scanned(&read));
 			match out {
 				Some(out) => write(out, &serde_json::to_string_pretty(&read)?),

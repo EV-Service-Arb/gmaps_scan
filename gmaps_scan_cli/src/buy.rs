@@ -1,0 +1,311 @@
+//! What buys what a study run in the GUI or a scan lacks, into the queries cache: listings and places of the
+//! run's via among settings' `listing`, on settings' `places_key` where that is Places; a Maps pack scan's
+//! packs of settings' `pack`.
+//!
+//! ```text
+//! run ─┬─ asks at its reach ─ what the study lacks next ─▶ gmaps_scan_listing, of the run's via ─▶ the cache
+//!      └─ again, until none is lacking: whether a quadrant is behind one is known once it is answered
+//! ```
+use std::{
+	collections::HashSet,
+	path::PathBuf,
+	sync::Mutex,
+	time::{Duration, SystemTime},
+};
+
+use eyre::{Result, WrapErr, ensure, eyre};
+use gmaps_scan::scan;
+use gmaps_scan_core::{
+	Ask, Definition, Reach, Searches, Via,
+	scan::{Read, Setup},
+};
+use gmaps_scan_listing::Listings;
+use gmaps_scan_pack::Packs;
+use gmaps_scan_sources::work::Kind;
+use gmaps_scan_web::{Again, Buyer, Order, Priced, Quote, Told, Works};
+
+use crate::cache::Cache;
+
+pub struct Buys {
+	/// `None`: the settings configure no one.
+	pub listings: Option<Listings>,
+	/// `None`: the settings configure no one.
+	pub packs: Option<Packs>,
+	/// The key a Places answer is billed on; `None`: the settings name none.
+	pub key: Option<String>,
+	pub rt: tokio::runtime::Runtime,
+	/// The queries cache.
+	pub cache: PathBuf,
+	/// Where a pull that asks everything again notes when it began, until one ends whole.
+	pub resume: PathBuf,
+	pub works: Works,
+	/// One at a time: two would each buy what the other is buying.
+	pub turn: Mutex<()>,
+}
+
+impl Buys {
+	/// `ask` answered, a listing or a place by `via`, and kept. A refusal is said as its sentence alone, and
+	/// nothing of it is kept.
+	fn buy(&self, cache: &Cache, ask: &Ask, via: Option<Via>) -> Result<()> {
+		let answer = match ask {
+			Ask::Pack(at) => {
+				let packs = self.packs.as_ref().ok_or_else(|| eyre!("a Maps pack is answered through settings' `pack`, which is unset"))?;
+				serde_json::to_value(self.rt.block_on(packs.answer(at)).map_err(|r| eyre!("{r}"))?)?
+			}
+			Ask::Keywords(_) => unreachable!("the CLI asks no keyword data"),
+			Ask::Listing { .. } | Ask::Place { .. } => {
+				let listings = self.listings.as_ref().ok_or_else(|| eyre!("a listing is answered through settings' `listing`, which is unset"))?;
+				let via = via.ok_or_else(|| eyre!("a listing or a place is bought of the via a run names, and this one names none"))?;
+				self.rt.block_on(listings.answer(ask, via, self.key.as_deref())).map_err(|r| eyre!("{r}"))?.answer
+			}
+		};
+		cache.keep(ask, &answer, SystemTime::now())
+	}
+
+	/// What a scan of §setup§ holds since its run began, having bought what it lacks of §via§ when §buy§;
+	/// when not, what that is is said.
+	pub fn scan(&self, setup: &Setup, buy: bool, via: Option<Via>) -> Result<Read> {
+		let id = setup.id();
+		let since = Some(self.began(&id)?);
+		let cache = Cache::open(&self.cache)?;
+		let mut bought = HashSet::new();
+		//LOOP: a repeated ask errors, so it ends once the scan asks for nothing
+		loop {
+			let asks: Vec<Ask> = scan::asks(setup, &(self.works)()?.since(since))?.into_iter().map(|l| l.ask).collect();
+			if asks.is_empty() {
+				let at = self.resume.join(&id);
+				std::fs::remove_file(&at).wrap_err_with(|| format!("removing {}", at.display()))?;
+				break;
+			}
+			if !buy {
+				let places = asks.iter().filter(|a| matches!(a, Ask::Place { .. })).count();
+				eprintln!(
+					"lacking: {} orderings this round (at most {} in all), {places} places; --buy buys them",
+					asks.len() - places,
+					setup.searches().at_most
+				);
+				break;
+			}
+			eprintln!("buying {} …", asks.len());
+			for ask in &asks {
+				// what was bought is answered, so asking it again would never end
+				ensure!(bought.insert(ask.key().to_string()), "the scan asked again for {} once it was bought", ask.key());
+				self.buy(&cache, ask, via)?;
+			}
+		}
+		scan::read(setup, &(self.works)()?.since(since))
+	}
+
+	/// When the run that asks everything of §id§ again began: this one, or the last that did not end whole.
+	fn began(&self, id: &str) -> Result<SystemTime> {
+		let at = self.resume.join(id);
+		match std::fs::read_to_string(&at) {
+			Ok(s) => Ok(SystemTime::UNIX_EPOCH + Duration::from_secs(s.trim().parse().wrap_err_with(|| format!("{} is not seconds: {s:?}", at.display()))?)),
+			Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+				let now = SystemTime::now();
+				std::fs::create_dir_all(&self.resume).wrap_err_with(|| format!("creating {}", self.resume.display()))?;
+				std::fs::write(&at, now.duration_since(SystemTime::UNIX_EPOCH)?.as_secs().to_string()).wrap_err_with(|| format!("writing {}", at.display()))?;
+				Ok(now)
+			}
+			Err(e) => Err(e).wrap_err_with(|| format!("reading {}", at.display())),
+		}
+	}
+}
+
+impl Buyer for Buys {
+	fn vias(&self) -> Vec<Via> {
+		self.listings.as_ref().map_or_else(Vec::new, Listings::vias)
+	}
+
+	fn quote(&self, def: &Definition, reach: Reach) -> Result<Quote> {
+		let study = gmaps_scan::load(def)?;
+		let held = (self.works)()?;
+		study.quote(&held, reach)?; // for the ages of what is held, which a quote since now serves none of
+		let searches = study.quote(&(self.works)()?.since(Some(SystemTime::now())), reach)?;
+		Ok(Quote {
+			searches,
+			oldest_days: held.age(Kind::Inventory).map(|a| a.oldest.as_secs_f64() / 86_400.),
+			vias: self
+				.vias()
+				.into_iter()
+				.map(|via| Priced {
+					via,
+					unit: gmaps_scan_listing::unit(via).to_owned(),
+					units: gmaps_scan_listing::listing_most(reach.depth, via)
+						.map(|m| {
+							let m = usize::try_from(m).expect("a listing's units fit");
+							Searches {
+								first: searches.first * m,
+								expected: searches.expected.map(|e| e * m as f64),
+								at_most: searches.at_most * m,
+							}
+						})
+						.map_err(|r| r.to_string()),
+				})
+				.collect(),
+		})
+	}
+
+	fn run(&self, def: &Definition, Order { reach, again, via }: Order, told: &mut dyn FnMut(Told)) -> Result<()> {
+		let _turn = self.turn.lock().map_err(|_| eyre!("an earlier run panicked: what it left half-bought is not known"))?;
+		let since = match again {
+			Again::Every => Some(self.began(&def.id())?),
+			Again::Older(d) => Some(SystemTime::now().checked_sub(d).ok_or_else(|| eyre!("{d:?} is before 1970"))?),
+			Again::Nothing => None,
+		};
+		let study = gmaps_scan::load(def)?;
+		let cache = Cache::open(&self.cache)?;
+		let mut bought = HashSet::new();
+		//LOOP: a repeated ask errors, so it ends once placement asks for nothing
+		loop {
+			let asks = study.asks(&(self.works)()?.since(since), reach)?;
+			if asks.is_empty() {
+				if again == Again::Every {
+					let at = self.resume.join(def.id());
+					std::fs::remove_file(&at).wrap_err_with(|| format!("removing {}", at.display()))?;
+				}
+				return Ok(());
+			}
+			told(Told::Round {
+				nodes: asks.iter().map(|a| a.node().expect("a study's listing is asked from a node").at).collect(),
+			});
+			for ask in &asks {
+				// what was bought is answered, so asking it again would never end
+				ensure!(bought.insert(ask.key().to_string()), "placement asked again for {} once it was bought", ask.key());
+				self.buy(&cache, ask, Some(via))?;
+				told(Told::Answered {
+					node: ask.node().expect("a study's listing is asked from a node").at,
+				});
+			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{
+		io::{BufRead, BufReader, Read, Write},
+		net::TcpListener,
+		sync::Arc,
+	};
+
+	use gmaps_scan_core::{Area, Country, Definition, Excluded, Gcid, Keyword, Sampling};
+
+	use super::*;
+
+	/// A stand-in at `http://127.0.0.1:<port>` answering every request `status` and `body`, for as long as
+	/// the test runs.
+	fn stub(status: u16, body: String) -> String {
+		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+		let origin = format!("http://{}", listener.local_addr().unwrap());
+		std::thread::spawn(move || {
+			for stream in listener.incoming() {
+				let mut stream = stream.unwrap();
+				let mut reader = BufReader::new(stream.try_clone().unwrap());
+				let mut length = 0;
+				//LOOP: a request's headers end at an empty line
+				loop {
+					let mut line = String::new();
+					reader.read_line(&mut line).unwrap();
+					if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+						length = n.trim().parse().unwrap();
+					}
+					if line == "\r\n" {
+						break;
+					}
+				}
+				reader.read_exact(&mut vec![0; length]).unwrap();
+				write!(
+					stream,
+					"HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+					body.len()
+				)
+				.unwrap();
+			}
+		});
+		origin
+	}
+
+	/// A Places quota refusal ends a run on its sentence alone, which is what the map's notice says; the
+	/// same study pulled over DataForSEO then completes and builds.
+	#[test]
+	fn a_spent_quota_is_said_and_another_via_answers() {
+		let dir = std::env::temp_dir().join(format!("gmaps_scan_cli_via_{}", std::process::id()));
+		gmaps_scan::testing::fixture(&dir).unwrap();
+		let spent = r#"{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","metadata":{"consumer":"projects/457304112528","quota_limit":"SearchTextRequestPerDayPerProject","window_start_time":"1796716800","quota_limit_value":"100"}}]}}"#;
+		let at = gmaps_scan::testing::CENTER;
+		let serp = serde_json::json!({"status_code": 20000, "tasks": [{"status_code": 20000, "result": [{"items_count": 1, "items": [{
+			"type": "maps_search", "rank_group": 1, "place_id": "ChIJstub", "title": "Plomberie Stub", "latitude": at.lat, "longitude": at.lng,
+			"rating": {"value": 4.5, "votes_count": 10}, "category": "Plombier", "category_ids": ["plumber"], "work_hours": {"current_status": "open"},
+		}]}]}]});
+		let listings = Listings::try_from(gmaps_scan_listing::Config {
+			places: Some(gmaps_scan_listing::Places {
+				origin: stub(429, spent.to_owned()),
+			}),
+			dataforseo: Some(gmaps_scan_listing::DataForSeo {
+				login: "login".into(),
+				password: "password".into(),
+				origin: stub(200, serp.to_string()),
+			}),
+		})
+		.unwrap();
+		let cache = dir.join("queries.db");
+		let works: Works = {
+			let (dir, cache) = (dir.clone(), cache.clone());
+			Arc::new(move || Ok(gmaps_scan::Work::at(&dir, Box::new(Cache::open(&cache)?))))
+		};
+		let buys = Buys {
+			listings: Some(listings),
+			packs: None,
+			key: Some("key".into()),
+			rt: tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap(),
+			cache,
+			resume: dir.join("resume"),
+			works: works.clone(),
+			turn: Mutex::default(),
+		};
+		let def = Definition {
+			area: Area::Point {
+				slug: "clermont".into(),
+				country: Country::FR,
+				center: at,
+				radius_m: gmaps_scan::testing::RADIUS_M,
+				sampling: Sampling::Lattice,
+			},
+			category: Some(gmaps_scan_core::Category {
+				trade: Gcid {
+					id: "gcid:plumber".into(),
+					name: "Plombier".into(),
+				},
+				country: Country::FR,
+				additional: Vec::new(),
+				keywords: vec![Keyword {
+					text: "plombier".into(),
+					weight: Some(1.),
+				}],
+				excluded: Excluded::default(),
+				demand: None,
+			}),
+		};
+		let order = |via| Order {
+			reach: Reach { depth: 60, precision: 0 },
+			again: Again::Nothing,
+			via,
+		};
+		let quote = buys.quote(&def, Reach { depth: 100, precision: 0 }).unwrap();
+		let priced: Vec<(Via, bool)> = quote.vias.iter().map(|p| (p.via, p.units.is_ok())).collect();
+		assert_eq!(priced, [(Via::Places, false), (Via::DataForSeo, true)], "Places reads no further than 60");
+
+		let refused = buys.run(&def, order(Via::Places), &mut |_| {}).unwrap_err();
+		assert_eq!(
+			format!("{refused:#}"),
+			"Google Places' quota is spent: this key's project is allowed 100 by SearchTextRequestPerDayPerProject, until 08:00 UTC. Raise it at https://console.cloud.google.com/apis/api/places.googleapis.com/quotas?project=457304112528"
+		);
+		buys.run(&def, order(Via::DataForSeo), &mut |_| {}).unwrap();
+		let built = gmaps_scan::load(&def).unwrap().build(&works().unwrap()).unwrap();
+		assert!(built.notice.is_none(), "{:?}", built.notice);
+		let pois = built.trade.expect("DataForSEO's listings found a competitor").pois;
+		assert_eq!(pois.iter().map(|p| p.poi.id.as_str()).collect::<Vec<_>>(), ["ChIJstub"]);
+		std::fs::remove_dir_all(&dir).unwrap();
+	}
+}

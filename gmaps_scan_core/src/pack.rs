@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::scan::{Device, Place};
+use crate::{Place, scan::Device};
 
 /// Everything a pack depends on, and nothing about who answers it.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use ev_lib::uikit_leptos::{AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle};
-use gmaps_scan_core::{MAX_DEPTH, MAX_PRECISION, Reach, Searches};
+use gmaps_scan_core::{DEPTH_STEP, MAX_DEPTH, MAX_PRECISION, Reach, Searches, Via};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -30,22 +30,25 @@ const STOPS: [(&str, u64); 15] = [
 	("1y", 365 * DAY),
 ];
 
-/// Whoever buys the searches a study lacks.
+/// Whoever buys the listings a study lacks.
 #[cfg(feature = "ssr")]
 pub trait Buyer: Send + Sync {
+	/// Who may answer a run here.
+	fn vias(&self) -> Vec<Via>;
 	fn quote(&self, def: &gmaps_scan_core::Definition, reach: Reach) -> eyre::Result<Quote>;
-	/// What `def` lacks at `order`'s reach, bought, and its `again` of what is held; what came of it is
-	/// held once this returns. `told` hears it as it goes.
+	/// What `def` lacks at `order`'s reach, bought of its via, and its `again` of what is held; what came of
+	/// it is held once this returns. `told` hears it as it goes. A refusal's error is its sentence alone:
+	/// it is what the map's notice says.
 	fn run(&self, def: &gmaps_scan_core::Definition, order: Order, told: &mut dyn FnMut(Told)) -> eyre::Result<()>;
 }
 
-/// What a buyer tells of a pull under way, each search by the node it is asked from (`Ask.node.at`).
+/// What a buyer tells of a pull under way, each listing by the node it is asked from (`Ask::node`).
 #[cfg(feature = "ssr")]
 #[derive(Debug)]
 pub enum Told {
 	/// A round of what the study lacks.
 	Round { nodes: Vec<[f64; 2]> },
-	/// One search of it answered.
+	/// One listing of it answered.
 	Answered { node: [f64; 2] },
 }
 
@@ -59,19 +62,31 @@ pub enum Again {
 	Nothing,
 }
 
-/// A run: how far it reaches, and which of what is held it asks again.
+/// A run: how far it reaches, which of what is held it asks again, and who answers it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Order {
 	pub reach: Reach,
 	pub again: Again,
+	pub via: Via,
 }
 
 /// What a run buys.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Quote {
 	pub searches: Searches,
 	/// Of the answers held, which the run is in place of. `None` for a study nothing is held of.
 	pub oldest_days: Option<f64>,
+	/// What it comes to of each who may answer it.
+	pub vias: Vec<Priced>,
+}
+
+/// A run's listings in one via's units, or why that via cannot answer them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Priced {
+	pub via: Via,
+	/// What one unit is, plural: `Places requests`.
+	pub unit: String,
+	pub units: Result<Searches, String>,
 }
 
 /// `text` as a `v_utils::Timeframe`, which the page does not link.
@@ -86,7 +101,7 @@ pub async fn timeframe(text: String) -> Result<Duration, ServerFnError> {
 
 #[component]
 pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl IntoView {
-	let Quote { searches, oldest_days } = quote;
+	let Quote { searches, oldest_days, vias } = quote;
 	let title = StoredValue::new(match &at.0 {
 		Some(c) => format!("Run {c} in {}?", at.1),
 		None => format!("Run {}?", at.1),
@@ -97,6 +112,8 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 	};
 	let what = StoredValue::new(format!("{held}: {}.", searched(searches)));
 	let at = StoredValue::new(at);
+	let vias = StoredValue::new(vias);
+	let buyable = move || state.via.get().is_some_and(|v| vias.with_value(|ps| ps.iter().any(|p| p.via == v && p.units.is_ok())));
 	view! {
 		<div id="confirm">
 			<AlertDialog
@@ -116,13 +133,42 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 						<AlertDialogTitle id="confirm-title">{title.get_value()}</AlertDialogTitle>
 						<AlertDialogDescription id="confirm-what">{what.get_value()}</AlertDialogDescription>
 					</AlertDialogHeader>
+					<fieldset class="vias">
+						<legend>"Who answers it"</legend>
+						{vias
+							.get_value()
+							.into_iter()
+							.map(|p| {
+								let (via, ok) = (p.via, p.units.is_ok());
+								view! {
+									<label class:refused=!ok>
+										<input
+											type="radio"
+											name="via"
+											prop:disabled=!ok
+											prop:checked=move || state.via.get() == Some(via)
+											on:change=move |_| state.via.set(Some(via))
+										/>
+										{format!("{via}: {}", priced(&p))}
+									</label>
+								}
+							})
+							.collect_view()}
+					</fieldset>
 					<AlertDialogFooter>
 						<AlertDialogCancel>"Cancel"</AlertDialogCancel>
-						<AlertDialogAction on_click=Callback::new(move |_| crate::map::run(
-							state,
-							at.get_value(),
-							Again::Every,
-						))>"Buy"</AlertDialogAction>
+						{move || {
+							buyable()
+								.then(|| {
+									view! {
+										<AlertDialogAction on_click=Callback::new(move |_| crate::map::run(
+											state,
+											at.get_value(),
+											Again::Every,
+										))>"Buy"</AlertDialogAction>
+									}
+								})
+						}}
 					</AlertDialogFooter>
 				</AlertDialogContent>
 			</AlertDialog>
@@ -130,22 +176,47 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 	}
 }
 
-/// How far a run reaches: pages per search, and the lattice's step.
+/// How far a run reaches: places per listing, and the lattice's step; and who answers it.
 #[component]
 pub fn Reaching(state: State) -> impl IntoView {
 	let reach = move || state.reach.get().expect("set at boot, before any study is open");
 	let set = move |f: &dyn Fn(&mut Reach)| state.reach.update(|r| f(r.as_mut().expect("set at boot, before any study is open")));
 	view! {
 		<div class="row reach">
-			<label title="pages of 20 each search goes down, 60 at most: a page is billed whatever it holds; past 60, a finer step finds more">
-				"pages"
+			<label title="who answers the run's listings: each bills in its own units">
+				"via"
 				<select on:change=move |ev| {
 					let v = event_target_value(&ev);
-					set(
-						&|r| r.depth = v.parse().expect("an option's value is its number"),
-					);
+					state.via.set(v.parse().ok());
 				}>
-					{(1..=MAX_DEPTH)
+					<option value="" prop:selected=move || state.via.get().is_none()>
+						"who answers"
+					</option>
+					{move || {
+						state
+							.vias
+							.get()
+							.into_iter()
+							.map(|v| {
+								let name: &'static str = v.into();
+								view! {
+									<option value=name prop:selected=move || state.via.get() == Some(v)>
+										{v.to_string()}
+									</option>
+								}
+							})
+							.collect_view()
+					}}
+				</select>
+			</label>
+			<label title="places down each listing: each is billed by its depth, whatever it holds; past what a tile lists, a finer step finds more">
+				"depth"
+				<select on:change=move |ev| {
+					let v = event_target_value(&ev);
+					set(&|r| r.depth = v.parse().expect("an option's value is its number"));
+				}>
+					{(DEPTH_STEP..=MAX_DEPTH)
+						.step_by(usize::from(DEPTH_STEP))
 						.map(|d| {
 							view! {
 								<option value=d prop:selected=move || reach().depth == d>
@@ -194,7 +265,7 @@ pub fn Pull(state: State) -> impl IntoView {
 	let older = Memo::new(move |_| read.get().filter(|(of, _)| state.older.with(|t| t == of)).map(|(_, d)| d));
 	let old = move || older.get().and_then(Result::ok); // the input says what is wrong
 	Effect::new(move |_| state.older_s.set(old().map(|d| d.as_secs())));
-	let spendable = move || state.certain.get() && !state.running.get();
+	let spendable = move || state.certain.get() && !state.running.get() && state.via.get().is_some();
 	// which button the run under way shows on; none for one the picker ran
 	let pressed = RwSignal::new(None::<&'static str>);
 	Effect::new(move |_| {
@@ -212,7 +283,7 @@ pub fn Pull(state: State) -> impl IntoView {
 		match state.pulling.get().filter(|(of, _)| Some(of) == at.as_ref()) {
 			Some((_, p)) => {
 				let (done, asked) = p.sum();
-				format!("{done}/{asked} searches")
+				format!("{done}/{asked} listings")
 			}
 			None => "Pulling …".to_owned(),
 		}
@@ -238,7 +309,7 @@ pub fn Pull(state: State) -> impl IntoView {
 								{move || busy("pull").then(|| view! { <span class="spin"></span> })}
 								{move || match busy("pull") {
 									true => progress(),
-									false => format!("Pull data ({n}+ searches)"),
+									false => format!("Pull data ({n}+ listings)"),
 								}}
 							</button>
 						}
@@ -317,7 +388,7 @@ pub fn Pull(state: State) -> impl IntoView {
 						.then(|| {
 							view! {
 								<div class="note">
-									"Spends Places quota: served without --spend-real-quota-i-am-human."
+									"Spends what a run is billed: served without --spend-real-quota-i-am-human."
 								</div>
 							}
 						})
@@ -330,8 +401,19 @@ pub fn Pull(state: State) -> impl IntoView {
 /// Of a quote: what is expected, up to the most it can come to.
 fn searched(s: Searches) -> String {
 	match s.expected {
-		Some(e) => format!("≈{e:.0} Places searches, up to {}", s.at_most),
-		None => format!("{} Places searches, and whatever is behind them, up to {}", s.first, s.at_most),
+		Some(e) => format!("≈{e:.0} listings, up to {}", s.at_most),
+		None => format!("{} listings, and whatever is behind them, up to {}", s.first, s.at_most),
+	}
+}
+
+/// Of a quote, in one via's units.
+fn priced(p: &Priced) -> String {
+	match &p.units {
+		Err(why) => why.clone(),
+		Ok(s) => match s.expected {
+			Some(e) => format!("≈{e:.0} {}, up to {}", p.unit, s.at_most),
+			None => format!("{} {}, and whatever is behind them, up to {}", s.first, p.unit, s.at_most),
+		},
 	}
 }
 

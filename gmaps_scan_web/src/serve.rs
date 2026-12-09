@@ -86,6 +86,7 @@ pub fn serve(
 	let (n_categories, n_locations) = (pool.categories.len(), pool.locations.len());
 	let pool: Shared = Arc::new(RwLock::new(pool));
 	let ours = [format!("http://{addr}"), format!("http://localhost:{}", addr.port())];
+	let vias = buyer.vias();
 	let axes = {
 		let pool = pool.clone();
 		move || {
@@ -99,6 +100,7 @@ pub fn serve(
 					"on_file": on_file,
 					"old": old,
 					"reach": reach,
+					"vias": vias,
 				})
 				.to_string(),
 			)

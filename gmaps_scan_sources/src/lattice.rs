@@ -409,14 +409,14 @@ fn hull(cells: &[([f64; 2], f64)], people: f64) -> Frame {
 mod tests {
 	use std::time::SystemTime;
 
-	use gmaps_scan_core::Ask;
+	use gmaps_scan_core::Key;
 
 	use super::*;
 	use crate::Held;
 
 	struct At(Vec<Node>);
 	impl Held for At {
-		fn held(&self, _: &Ask) -> Result<Option<(serde_json::Value, SystemTime)>> {
+		fn held(&self, _: &Key) -> Result<Option<(serde_json::Value, SystemTime)>> {
 			unreachable!("a lattice reads no answer")
 		}
 

@@ -2302,6 +2302,7 @@ dependencies = [
  "eyre",
  "gmaps_scan",
  "gmaps_scan_core",
+ "gmaps_scan_listing",
  "gmaps_scan_misc",
  "gmaps_scan_pack",
  "gmaps_scan_rank",
@@ -2345,6 +2346,22 @@ dependencies = [
  "base64 0.23.1",
  "eyre",
  "gmaps_scan_core",
+ "reqwest 0.13.5",
+ "rustls",
+ "schemars",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "gmaps_scan_listing"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "eyre",
+ "gmaps_scan_core",
+ "insta",
  "reqwest 0.13.5",
  "rustls",
  "schemars",

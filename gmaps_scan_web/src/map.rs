@@ -71,6 +71,10 @@ pub struct State {
 	pub running: RwSignal<bool>,
 	/// How far a run reaches; the server says where it starts.
 	pub reach: RwSignal<Option<gmaps_scan_core::Reach>>,
+	/// Who may answer a run, as the server configured them.
+	pub vias: RwSignal<Vec<gmaps_scan_core::Via>>,
+	/// Who answers the next run: a person's choice, made for them only where one is configured.
+	pub via: RwSignal<Option<gmaps_scan_core::Via>>,
 	/// What the run under way has done so far, and of which study.
 	pub(crate) pulling: RwSignal<Option<(At, crate::run::Progress)>>,
 	/// How far back is old, as typed: a `Timeframe`, when it parses. Global, like the opacity.
@@ -136,6 +140,8 @@ impl State {
 			on_file: RwSignal::new(Vec::new()),
 			running: RwSignal::new(false),
 			reach: RwSignal::new(None),
+			vias: RwSignal::new(Vec::new()),
+			via: RwSignal::new(None),
 			pulling: RwSignal::new(None),
 			older: RwSignal::new(String::new()), // the server says
 			settings: RwSignal::new(false),
@@ -846,6 +852,7 @@ mod imp {
 		on_file: Vec<(String, String)>,
 		old: String,
 		reach: gmaps_scan_core::Reach,
+		vias: Vec<gmaps_scan_core::Via>,
 	}
 
 	#[derive(serde::Deserialize)]
@@ -867,6 +874,10 @@ mod imp {
 		s.on_file.set(served.on_file);
 		s.older.set(served.old);
 		s.reach.set(Some(served.reach));
+		if let [only] = served.vias[..] {
+			s.via.set(Some(only));
+		}
+		s.vias.set(served.vias);
 		match crate::tabs::load_keys().await {
 			Ok(Some(k)) => s.keys.set(k),
 			Ok(None) => {}
@@ -1015,7 +1026,7 @@ mod imp {
 				.and_then(|json| serde_json::from_str::<Quote>(&json).map_err(|e| format!("it did not parse — {e}")));
 			match quote {
 				Err(e) => s.banner.set(Some(format!("⚠ {} — {e}", named(&at)))),
-				Ok(_) if s.certain.get_untracked() => run(s, at, Again::Every),
+				Ok(_) if s.certain.get_untracked() && s.via.get_untracked().is_some() => run(s, at, Again::Every),
 				Ok(quote) => {
 					s.banner.set(None);
 					s.confirm.set(Some((at, quote)));
@@ -1028,7 +1039,8 @@ mod imp {
 	pub fn run(s: State, at: (Option<String>, String), again: Again) {
 		wasm_bindgen_futures::spawn_local(async move {
 			let trade = at.0.clone().expect("Run is disabled without a category");
-			s.banner.set(Some(format!("running {}: bought of Google Places, which takes minutes …", named(&at))));
+			let via = s.via.get_untracked().expect("a run is offered once who answers it is chosen");
+			s.banner.set(Some(format!("running {}: bought of {via}, which takes minutes …", named(&at))));
 			s.running.set(true);
 			let heard = EventSource::new(&pair("pulling", &trade, &at.1)).expect("an EventSource of this page's own origin opens");
 			let on = {
@@ -1041,7 +1053,7 @@ mod imp {
 			};
 			heard.set_onmessage(Some(on.as_ref().unchecked_ref()));
 			let reach = s.reach.get_untracked().expect("set at boot, before any study is open");
-			let answer = text(gloo_net::http::Request::post(&pair("run", &trade, &at.1)).json(&Order { reach, again })).await;
+			let answer = text(gloo_net::http::Request::post(&pair("run", &trade, &at.1)).json(&Order { reach, again, via })).await;
 			heard.close();
 			drop(on);
 			s.pulling.set(None);
