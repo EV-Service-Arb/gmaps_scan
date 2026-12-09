@@ -19,25 +19,6 @@ pub struct Keys {
 	/// What each key's last try came to, by its name.
 	pub noted: PathBuf,
 }
-
-/// A key's last try.
-#[derive(Deserialize, Serialize)]
-struct Last {
-	/// The key's last four: one renamed or replaced under its name was never tried.
-	tail: String,
-	/// Unix seconds.
-	at: u64,
-	came: Came,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Came {
-	Answered,
-	Spent(Spent),
-	Refused(String),
-}
-
 impl Keys {
 	/// What `ask` answers on the first key not sitting out since `began`, each spent one sat out after it is.
 	pub fn answer<T>(&self, began: SystemTime, ask: impl Fn(&str) -> std::result::Result<T, Refused>) -> Result<T> {
@@ -127,6 +108,24 @@ impl Keys {
 
 pub fn tail(key: &str) -> String {
 	format!("…{}", &key[key.len().saturating_sub(4)..])
+}
+
+/// A key's last try.
+#[derive(Deserialize, Serialize)]
+struct Last {
+	/// The key's last four: one renamed or replaced under its name was never tried.
+	tail: String,
+	/// Unix seconds.
+	at: u64,
+	came: Came,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Came {
+	Answered,
+	Spent(Spent),
+	Refused(String),
 }
 
 fn secs(t: SystemTime) -> u64 {

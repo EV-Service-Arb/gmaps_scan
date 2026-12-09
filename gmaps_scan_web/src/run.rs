@@ -160,15 +160,6 @@ pub fn PlacesKeys(state: State) -> impl IntoView {
 	}
 }
 
-fn since(secs: u64) -> String {
-	match secs {
-		s if s < 60 => "just now".to_owned(),
-		s if s < HOUR => format!("{} min ago", s.div_euclid(60)),
-		s if s < DAY => format!("{} h ago", s.div_euclid(HOUR)),
-		s => format!("{} d ago", s.div_euclid(DAY)),
-	}
-}
-
 /// `text` as a `v_utils::Timeframe`, which the page does not link.
 #[server]
 pub async fn timeframe(text: String) -> Result<Duration, ServerFnError> {
@@ -475,6 +466,15 @@ pub fn Pull(state: State) -> impl IntoView {
 				}}
 			</div>
 		})
+	}
+}
+
+fn since(secs: u64) -> String {
+	match secs {
+		s if s < 60 => "just now".to_owned(),
+		s if s < HOUR => format!("{} min ago", s.div_euclid(60)),
+		s if s < DAY => format!("{} h ago", s.div_euclid(HOUR)),
+		s => format!("{} d ago", s.div_euclid(DAY)),
 	}
 }
 
