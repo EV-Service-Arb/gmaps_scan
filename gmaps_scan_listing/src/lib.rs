@@ -7,7 +7,7 @@ mod places;
 
 use std::fmt;
 
-use gmaps_scan_core::{Ask, Key, Via};
+use gmaps_scan_core::{Ask, Country, Key, Via};
 pub use places::Spent;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -40,8 +40,8 @@ impl Listings {
 				let (l, units) = self.dataforseo()?.listing(listing, *depth).await?;
 				(json(&l), units)
 			}
-			(Ask::Place { id, language, .. }, Via::Places) => (json(&self.places()?.place(key.ok_or_else(keyless)?, id, language).await?), 1),
-			(Ask::Place { id, at, language }, Via::DataForSeo) => (json(&self.dataforseo()?.place(id, *at, language).await?), 1),
+			(Ask::Place { .. }, Via::Places) => (json(&self.places()?.place(key.ok_or_else(keyless)?, ask).await?), 1),
+			(Ask::Place { .. }, Via::DataForSeo) => (json(&self.dataforseo()?.place(ask).await?), 1),
 			(Ask::Pack(_) | Ask::Keywords(_), _) => unreachable!("a pack or keyword data is no listing's to answer"),
 		};
 		Ok(Bought { answer, units })
@@ -164,11 +164,11 @@ pub fn rekeyed_place(url: &str, answer: &serde_json::Value) -> eyre::Result<(Key
 }
 
 /// A legacy Places text search: its first page's body, and the answers to it and each page chained after it
-/// by token, in order, as the listing it answers asked in `language` — the one place a key states a language
-/// that was not sent, Places having answered in the region's.
+/// by token, in order, as the listing it answers asked in `country`'s language — the one place a key states a
+/// language that was not sent, Places having answered in the region's.
 // shortcut: exists for the hosts' caches' one migration, out once no cache holds such a row
-pub fn rekeyed_listing(body: &str, pages: &[&serde_json::Value], language: &str) -> eyre::Result<(Key, serde_json::Value)> {
-	places::rekeyed_listing(body, pages, language)
+pub fn rekeyed_listing(body: &str, pages: &[&serde_json::Value], country: Country) -> eyre::Result<(Key, serde_json::Value)> {
+	places::rekeyed_listing(body, pages, country)
 }
 
 fn keyless() -> Refused {

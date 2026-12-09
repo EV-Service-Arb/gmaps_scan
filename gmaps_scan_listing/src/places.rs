@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use eyre::WrapErr;
-use gmaps_scan_core::{Around, Fields, Key, Kind, Listed, Listee, Listing, Place, Status};
+use gmaps_scan_core::{Around, Ask, Country, Fields, Key, Kind, Listed, Listee, Listing, Place, Status};
 use serde_json::{Value, json};
 
 use crate::Refused;
@@ -78,10 +78,6 @@ pub(crate) struct Places {
 impl Places {
 	/// `listing` read to `depth` on `key`, and the requests it took.
 	pub(crate) async fn listing(&self, key: &str, listing: &Listing, depth: u8, fields: Fields) -> Result<(Listed, u32), Refused> {
-		let mask = match fields {
-			Fields::Ids => IDS,
-			Fields::Described => FIELDS,
-		};
 		let mut body = first(listing);
 		let (mut pages, mut places) = (Vec::new(), Vec::new());
 		while pages.len() < usize::from(depth.div_ceil(PAGE)) {
@@ -92,7 +88,7 @@ impl Places {
 						.post(format!("{}/v1/places:searchText", self.origin))
 						.header(reqwest::header::CONTENT_TYPE, "application/json")
 						.body(body.to_string()),
-					mask,
+					Mask::Listing(fields),
 				)
 				.await?;
 			places.extend(listees(&page, fields).map_err(Refused::Run)?);
@@ -107,13 +103,24 @@ impl Places {
 		Ok((listed(&pages, places, depth.div_ceil(PAGE) * PAGE), units))
 	}
 
-	pub(crate) async fn place(&self, key: &str, id: &str, language: &str) -> Result<Place, Refused> {
-		let answer = self.asked(key, self.http.get(format!("{}/v1/places/{id}?languageCode={language}", self.origin)), DETAILS).await?;
+	/// An `Ask::Place`, on `key`.
+	pub(crate) async fn place(&self, key: &str, ask: &Ask) -> Result<Place, Refused> {
+		let Ask::Place { id, language, .. } = ask else {
+			unreachable!("a place is asked of a place's ask")
+		};
+		let answer = self
+			.asked(key, self.http.get(format!("{}/v1/places/{id}?languageCode={language}", self.origin)), Mask::Details)
+			.await?;
 		described(&answer).map_err(Refused::Run)
 	}
 
-	async fn asked(&self, key: &str, req: reqwest::RequestBuilder, mask: &str) -> Result<Value, Refused> {
+	async fn asked(&self, key: &str, req: reqwest::RequestBuilder, mask: Mask) -> Result<Value, Refused> {
 		let failed = |e: reqwest::Error| Refused::Run(format!("asking Google Places: {e}"));
+		let mask = match mask {
+			Mask::Listing(Fields::Ids) => IDS,
+			Mask::Listing(Fields::Described) => FIELDS,
+			Mask::Details => DETAILS,
+		};
 		let resp = req.header("X-Goog-Api-Key", key).header("X-Goog-FieldMask", mask).send().await.map_err(failed)?;
 		let status = resp.status().as_u16();
 		let text = resp.text().await.map_err(failed)?;
@@ -122,6 +129,13 @@ impl Places {
 		}
 		answered(status, &text)
 	}
+}
+
+/// The field mask a request is sent with.
+#[derive(Clone, Copy)]
+enum Mask {
+	Listing(Fields),
+	Details,
 }
 
 /// What Places answered with `status`: its JSON, or what its refusal says.
@@ -246,8 +260,8 @@ fn said(text: &str) -> String {
 }
 
 /// A legacy text search held under its request: its first page's body, the answers to it and to each page
-/// chained after it by token, in order, re-expressed as the listing it answers asked in `language`.
-pub(crate) fn rekeyed_listing(body: &str, pages: &[&Value], language: &str) -> eyre::Result<(Key, Value)> {
+/// chained after it by token, in order, re-expressed as the listing it answers asked in `country`'s language.
+pub(crate) fn rekeyed_listing(body: &str, pages: &[&Value], country: Country) -> eyre::Result<(Key, Value)> {
 	let b: Value = serde_json::from_str(body).wrap_err_with(|| format!("a held search's body is not JSON: {body}"))?;
 	eyre::ensure!(b.get("pageToken").is_none() && b.get("languageCode").is_none(), "{body} is not a legacy first page");
 	eyre::ensure!((1..=usize::from(PAGES)).contains(&pages.len()), "{body}: {} pages", pages.len());
@@ -274,7 +288,7 @@ pub(crate) fn rekeyed_listing(body: &str, pages: &[&Value], language: &str) -> e
 	let listing = Listing {
 		term: b["textQuery"].as_str().ok_or_else(|| eyre::eyre!("{body}: no textQuery"))?.to_owned(),
 		around,
-		language: language.to_owned(),
+		language: country.language().to_owned(),
 	};
 	let pages: Vec<Value> = pages.iter().map(|&p| p.clone()).collect();
 	for p in &pages {

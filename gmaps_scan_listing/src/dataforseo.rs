@@ -16,7 +16,7 @@
 use std::time::Duration;
 
 use eyre::WrapErr;
-use gmaps_scan_core::{Around, Kind, Listed, Listee, Listing, Place, Status};
+use gmaps_scan_core::{Around, Ask, Kind, Listed, Listee, Listing, Place, Status};
 use serde_json::{Value, json};
 
 use crate::Refused;
@@ -61,7 +61,11 @@ impl Account {
 	}
 
 	/// The Business Profile of `id`, found from where a listing named it.
-	pub(crate) async fn place(&self, id: &str, at: [f64; 2], language: &str) -> Result<Place, Refused> {
+	/// An `Ask::Place`, found from where a listing named it.
+	pub(crate) async fn place(&self, ask: &Ask) -> Result<Place, Refused> {
+		let Ask::Place { id, at, language } = ask else {
+			unreachable!("a place is asked of a place's ask")
+		};
 		let keyword = match id.strip_prefix("cid:") {
 			Some(cid) => format!("cid:{cid}"),
 			None => format!("place_id:{id}"),

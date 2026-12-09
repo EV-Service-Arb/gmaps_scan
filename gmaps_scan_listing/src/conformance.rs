@@ -217,7 +217,7 @@ fn a_legacy_places_search_is_rekeyed_as_one_listing() {
 	let body = json!({"textQuery": "plombier", "pageSize": 20, "locationRestriction": {"rectangle": {"low": {"latitude": 45.7595, "longitude": 4.8292}, "high": {"latitude": 45.7685, "longitude": 4.8422}}}}).to_string();
 	let first = json!({"places": (0..20).map(|i| json!({"id": format!("ChIJa{i}")})).collect::<Vec<_>>(), "nextPageToken": "T"});
 	let second = json!({"places": [{"id": "ChIJb"}]});
-	let (key, held) = crate::rekeyed_listing(&body, &[&first, &second], "fr").unwrap();
+	let (key, held) = crate::rekeyed_listing(&body, &[&first, &second], gmaps_scan_core::Country::FR).unwrap();
 	assert_eq!(
 		key,
 		Key::Listing(Listing {
@@ -229,7 +229,7 @@ fn a_legacy_places_search_is_rekeyed_as_one_listing() {
 	let held: Listed = serde_json::from_value(held).unwrap();
 	assert_eq!((held.places.len(), held.depth, held.more), (21, 40, false));
 	assert!(
-		crate::rekeyed_listing(&json!({"textQuery": "x", "pageToken": "T"}).to_string(), &[&second], "fr").is_err(),
+		crate::rekeyed_listing(&json!({"textQuery": "x", "pageToken": "T"}).to_string(), &[&second], gmaps_scan_core::Country::FR).is_err(),
 		"a page after the first is no listing's start"
 	);
 	let (key, place) = crate::rekeyed_place(

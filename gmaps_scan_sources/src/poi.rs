@@ -11,7 +11,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eyre::{Result, WrapErr, ensure};
-use gmaps_scan_core::{Around, Ask, Category, Fields, HeldOut, Key, Kind as Described, Listed, Listee, Listing, Node, Place, Reach, Searches, Status, payload::Poi, trade_keyword};
+use gmaps_scan_core::{Around, Ask, Category, Country, Fields, HeldOut, Key, Kind as Described, Listed, Listee, Listing, Node, Place, Reach, Searches, Status, payload::Poi, trade_keyword};
 use indexmap::IndexMap;
 
 use crate::{
@@ -151,7 +151,6 @@ impl Inventory {
 pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> Result<Inventory> {
 	let tiers = tiers(category)?;
 	let queries = queries(category)?;
-	let language = category.country.language();
 	let start = work.calls(Kind::Inventory);
 	// each place, when it was last seen, and the tier of the first listing that found it
 	let mut raw: IndexMap<String, (Place, SystemTime, usize)> = IndexMap::new();
@@ -161,7 +160,7 @@ pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> 
 		let branches: Vec<Branch> = tiles
 			.tiles
 			.iter()
-			.map(|t| Branch::read(work, q, language, t.node, t.level))
+			.map(|t| Branch::read(work, q, category.country, t.node, t.level))
 			.collect::<Result<_>>()
 			.wrap_err_with(|| format!("sweeping {q:?}"))?;
 		for b in &branches {
@@ -319,15 +318,15 @@ struct Branch {
 	kids: Vec<Branch>,
 }
 impl Branch {
-	fn read(work: &Work, q: &str, language: &str, node: Node, level: i8) -> Result<Self> {
+	fn read(work: &Work, q: &str, country: Country, node: Node, level: i8) -> Result<Self> {
 		let ask = Listing {
 			term: q.to_owned(),
 			around: Around::Tile(node.tile),
-			language: language.to_owned(),
+			language: country.language().to_owned(),
 		};
 		let held = Read::of(work, &Key::Listing(ask.clone()), Kind::Inventory)?;
 		let kids = match (0..gmaps_scan_core::MAX_PRECISION).contains(&level) && held.is_some() && !held.as_ref().is_some_and(Read::ended) {
-			true => quadrants(&node).into_iter().map(|n| Self::read(work, q, language, n, level + 1)).collect::<Result<_>>()?,
+			true => quadrants(&node).into_iter().map(|n| Self::read(work, q, country, n, level + 1)).collect::<Result<_>>()?,
 			false => Vec::new(),
 		};
 		Ok(Self { ask, node, held, kids })
