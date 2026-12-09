@@ -15,7 +15,7 @@ gives the statistical grid behind it; the category, a trade set up in a country,
 the Google categories and keywords its competitors are found and scored by, and how demand follows
 from the columns the grid publishes. `gmaps_scan` paints that demand under the
 competitors already on the ground: a library, and a GUI that opens its studies and buys what they
-lack of Google Places. How much any one competitor
+lack, of Google Places or DataForSEO as a run names. How much any one competitor
 counts is fitted, not guessed: `gmaps_scan fit` estimates what Google's ordering
 rewards, over the orderings the queries cache already holds. `gmaps_scan
 strength` is what says that estimate is worth painting: every candidate model cross-validated over
@@ -23,7 +23,7 @@ the same orderings, and a refusal if counting every competitor the same does as 
 
 The question is the input: another city is another area, another trade another category, and
 neither is an edit to the code. An area on its own is a study too — the grid, and nothing a category
-decides — and it is the one the Google Maps quota is not spent on.
+decides — and it is the one nothing is bought for.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the invariants, and
 [examples/](examples) for what a study is read from.

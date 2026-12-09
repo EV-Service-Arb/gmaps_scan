@@ -30,7 +30,7 @@ documents, never to the code.
           │                    └───────────────────────────────────────────┘
    ┌──────┴────────────────────────────────────────────────────┐
    │ gmaps_scan_core                   no I/O, wasm-safe       │
-   │   Definition · Category · Ask · Country — the vocabulary  │
+   │   Definition · Category · Ask · Key · Via — the vocabulary│
    │   Reproject · CellId · Grid · Expr                        │
    │   rank — features, Plackett–Luce, COEF, divisors          │
    │   Payload — the whole thin waist                          │
@@ -52,10 +52,10 @@ documents, never to the code.
            │   └──────────────────────┬───────────────────┘
    ┌───────┴──────────────────────────┴──────┐
    │ gmaps_scan_cli                          │   ┌─────────────────────────────────────────┐
-   │   view · scan · fit · strength · misc   │──▶│ gmaps_scan_pack                         │
-   │   Held: its queries cache (sqlite)      │   │   Packs: a core PackAt's Pack, from     │
-   │   run: a pull of Google Places into it  │   │   DataForSEO or a browser of its own,   │
-   └───────┬─────────────────────────────────┘   │   which its host's Config alone names   │
+   │   view · scan · fit · strength · misc   │──▶│ gmaps_scan_listing · _pack · _keywords  │
+   │   Held: its queries cache (sqlite)      │   │   each answers its family of core asks, │
+   │   run: a pull of a Via into it          │   │   of the providers its host's Config    │
+   └───────┬─────────────────────────────────┘   │   alone names                           │
            │                                     └─────────────────────────────────────────┘
    ┌───────┴──────────────────────────┐
    │ gmaps_scan_rank                  │
@@ -76,8 +76,7 @@ can be redefined under the same name.
 
 The category axis carries one extra point: none. The area's own base is already a study, the
 identity of the pairing. `Payload::trade` is the one `Option` that says so, and everything behind it
-is everything that is billed. A city can therefore be looked at before any of the Places quota goes
-on it.
+is everything that is billed. A city can therefore be looked at before anything is bought for it.
 
 The CLI's commands hold two axes, both read off the definitions under the work dir's `studies/`: a
 category is each setting of a trade a host studied, told apart by `Category::id`, and a location is
@@ -131,60 +130,78 @@ legend's ticks move with the view.
 
 ## Held, and a pull
 
-The library fetches no billed answer. A Places search is an `Ask`, and what was answered for it is
-whatever the host's `Held` returns, with when it was fetched; the CLI's reads its queries cache.
-Public archives are placement's own, under the work dir.
+The library fetches no billed answer. A listing of Google's — a term about a tile or near a searcher, in a
+language — is an `Ask`, and what was answered for it is whatever the host's `Held` returns under its
+`Key`, with when it was fetched; the CLI's reads its queries cache. Public archives are placement's own,
+under the work dir.
 
-Every search of a study is asked from the nodes of a sampling lattice (`_sources::lattice`): the
-sweep restricts to the square tile around a node, the probe stands on the node, biased
-over the tile's area as a circle. The step is read off population, so a tile holds about
-`PEOPLE_PER_NODE` people and stays under the 60 results Google hands back for it; those 60 are still
-all there is, and whoever ranks under them in a full tile is not on the map. A city's lattice is the
+Every listing of a study is asked from the nodes of a sampling lattice (`_sources::lattice`): the
+sweep lists the square tile around a node, the probe stands on the node, near it over the tile's area
+as a circle. The step is read off population, so a tile holds about `PEOPLE_PER_NODE` people and its
+listing mostly ends within a pull's depth; whoever ranks under the depth in a full tile is not on the
+map until a finer precision lists its quadrants. A city's lattice is the
 city's own — its origin the city's centre, its step off everyone in its Core — whatever covers it,
 so every study of that city asks the same tiles and reuses what any of them bought. A point's lattice
 is its own and shared by nothing. A step is a pull's (`Reach::precision`), never an area's.
 
-Each answer is kept beside the node it was asked from (where, its step, its step before rounding) and
-its field mask, neither in its key. A node within a twentieth of a step of a held one is that one, and
-a lattice whose unrounded step is within a twentieth of that of the held node nearest its origin takes
-its step, so a new grid vintage asks what the old one bought. An answer asked with another mask than
-it was kept with is an error.
+Each listing is kept beside the node it was asked from (where, its step, its step before rounding), not
+in its key. A node within a twentieth of a step of a held one is that one, and a lattice whose unrounded
+step is within a twentieth of that of the held node nearest its origin takes its step, so a new grid
+vintage asks what the old one bought. How far a listing was read and how fully it describes its places
+are in its answer, not its key: a held listing serves every ask it covers — read as deep or to its end,
+described where a description is asked — and one asked again replaces it.
 
-A pull is its host's, at a `Reach` it chooses and no definition carries: a depth, the pages of 20 each
-sweep search goes down (1 to 3: Places hands back no page past the third), and a precision p, its lattice's step × 2^-p
-(none: 0). The tiles of level p nest in level
-0's, which is the lattice above, bit for bit:
+A pull is its host's, at a `Reach` it chooses and no definition carries: a depth, the places each sweep
+listing is read to (20 to 100 by 20; whoever answers refuses one it cannot read when quoted), and a
+precision p, its lattice's step × 2^-p (none: 0). The tiles of level p nest in level 0's, which is the
+lattice above, bit for bit:
 
 ```
-level -1: 2 × 2 tiles of level 0, edges on theirs      a search over a tile, as held:
-level  0: the lattice                                    ended (nothing behind, short of 60) → answers every tile under it
-level +1: a tile's quadrants                             cut short (the depth, or 60)        → refined, to level p
-                                                         none                                → its first page is asked
+level -1: 2 × 2 tiles of level 0, edges on theirs      a listing of a tile, as held:
+level  0: the lattice                                    ended (nothing behind it)       → answers every tile under it
+level +1: a tile's quadrants                             cut short (more behind it)      → refined, to level p
+                                                         none, or shallower than a pull  → asked, to its depth
 ```
 
-A pull at p ≥ 0 starts from level 0 and refines only where a search was cut short; at p < 0 from level
-p, unless every tile under one is held. `build` reads every level held, whatever the reach: the
-competitors are what any of it found, and an ordering only one as Google handed it back. The probe
-stands on level 0 alone, one page each.
+Whether more is behind a listing is whoever answered it's to say, never a count's. A pull at p ≥ 0 starts
+from level 0 and refines only where a listing was cut short; at p < 0 from level p, unless every tile
+under one is held. `build` reads every level held, whatever the reach: the competitors are what any of it
+found, and an ordering only one as Google handed it back. The probe stands on level 0 alone, 20 deep,
+ids only.
 
-The host calls `asks` — what the study lacks next — buys those, and asks again, since whether a page or
-a quadrant is behind one is known only once it is answered; once none is lacking it calls `build`.
-`filing` is how a category files what is held — each tier's competitors, what Excluded drops — and what a pull lacks: a host previews a definition with it, and keeps none. `quote` is what it comes to: this round's searches, which are certain; the most it can, every tile to
-the precision at the depth; and between them what is expected, what is held as it was answered and
-each root nothing is held of at the mean of those that are. Placement never counts a purchase.
+The host calls `asks` — what the study lacks next — buys those, and asks again, since whether a quadrant
+is behind one is known only once it is answered; once none is lacking it calls `build`. `filing` is how
+a category files what is held — each tier's competitors, what Excluded drops — and what a pull lacks: a
+host previews a definition with it, and keeps none. `quote` is what it comes to, in listings: this
+round's, which are certain; the most it can, every tile to the precision; and between them what is
+expected, what is held as it was answered and each root nothing is held of at the mean of those that
+are. Placement never counts a purchase.
 
-A study run in the CLI's GUI is the CLI's pull of its whole `Definition` of Google Places, at settings'
-`places_key`, and at the reach the GUI picks, settings' `depth` and `precision` until it does (precision none: the lattice's own step). It buys what the cache lacks, and asks again of what it holds: everything, what is older
-than the GUI says, or nothing. It tells each round and each search of it answered as it goes, by the node
-(`Ask.node`) it is asked from, so the GUI shows a pull node by node while it runs.
+**Who answers is a run's, and never held.** A `Via` — Google Places or DataForSEO — answers a run's
+listings and places; a person picks it per run, among those its host configured, and a quote is in each
+one's units (Places requests, DataForSEO tasks), `gmaps_scan_listing` saying how many an ask spends at
+most. A place's id is one namespace whoever answered (Places' id, which Maps shares; else `cid:`). A
+refusal is a sentence: the provider's own words go to its host's terminal, and a spent Places key is a
+refusal of its own, which a host with other keys sits out. What that costs:
+- a study pulled over both reads both, and a fit pools both orderings: nothing says which answered which;
+- a DataForSEO listing of a tile is Maps' list for a viewport, at the zoom whose measured viewport holds
+  the tile, cut to the tile: what Maps lists past its depth in that viewport is behind it;
+- a host that charges for listings prices each Via's units by hand.
+
+A study run in the CLI's GUI is the CLI's pull of its whole `Definition`, of the Via picked among
+settings' `listing` (Google Places on settings' `places_key`), at the reach the GUI picks, settings'
+`depth` and `precision` until it does (precision none: the lattice's own step). It buys what the cache
+lacks, and asks again of what it holds: everything, what is older than the GUI says, or nothing. It
+tells each round and each listing of it answered as it goes, by the node (`Ask::node`) it is asked from,
+so the GUI shows a pull node by node while it runs. A refusal's sentence is the map's notice.
 
 `Work::since` is the pull's: an answer fetched before it is lacking. Of a pull that asks everything again,
 the host keeps when the first since the study's last whole one began, and forgets it once one ends whole,
 so what a stopped pull paid for is served to its retry.
 
-A fit harvests every version `Held::every` holds, each read off its own request: the rectangle or
-circle its body asks over, its `textQuery` the term, its pages chained by `nextPageToken`; each is read
-in the context of the smallest area frame holding where it was asked from, and none outside every one.
+A fit harvests every version `Held::every` holds, each listing read off its key: its term, and the tile
+or the searcher's circle it is about; each is read in the context of the smallest area frame holding
+where it was asked from, and none outside every one.
 The CLI's areas are those of the definitions every `asks` and `build` keeps under
 `studies/<id>.json`. Its name is its bytes' SHA-256, which tells a definition of another
 format, whole and named as passed over, from a corrupt one, an error.
@@ -193,14 +210,15 @@ format, whole and named as passed over, from a corrupt one, an error.
 
 A scan is a `scan::Setup`: the business followed (none for "this area", which ranks rivals alone), the
 terms, a square n × n or rings about a centre, the spacing between points, the points left off, the
-depth an ordering is read to, and the source. Every point hands back the whole ordering, so a scan
+depth an ordering is read to, the language its terms are written in, and the source. Every point hands
+back the whole ordering, so a scan
 of ours ranks every rival on it too. The figures — ARP, ATRP, SoLV, found in — are defined once, on
 `_core::scan`, and every host shows those.
 
-**The source is an enum, and every scan names its own.** `Places` asks Text Search from the point,
-biased over the area the point stands for: ids only, the probe's mask, so a fit harvests a scan's
-answers as it does the probe's. Its ordering is the Places API's, not the local pack (What a map like
-this cannot know). `MapsPack` asks Maps' own listing centred on the point, at a zoom and
+**The source is an enum, and every scan names its own.** `Listing` lists near the point, over the area
+the point stands for, of the Via a run names: ids only, as the probe asks, so a fit harvests a scan's
+answers as it does the probe's. Its ordering is a listing's, not the local pack (What a map like this
+cannot know). `MapsPack` asks Maps' own listing centred on the point, at a zoom and
 device: its organic order, ads left out, one ask to the depth, each place described in it,
 so it asks no details. Scans of two sources are never read as one; `Read::agreement` measures how far
 they agree on one grid (Spearman's ρ per term).
@@ -223,10 +241,11 @@ under a source's own request is rekeyed once, when its cache opens. What that co
 
 **A scan is a pull.** It reads only what was answered since it began (`Work::since`), so it asks every
 search again and its host keeps the answer as a new version; a run that stops resumes from the same
-start and buys only what it lacks. A page past the first is asked only once the one before says one
-is behind it. A place's details are asked once, whenever: what a rival's card reads.
+start and buys only what it lacks. A listing held shallower than its depth, and cut short, is asked again
+to it. A place a listing described is described by it; one it only names is asked once, whenever: what a
+rival's card reads.
 
-**A scan's point steers no lattice.** Its search is asked from no node, so `Held::nodes`, which a
+**A scan's point steers no lattice.** Its listing is asked from no node, so `Held::nodes`, which a
 lattice snaps its nodes and step to, never returns it.
 
 ## Invariants
@@ -259,24 +278,27 @@ lattice snaps its nodes and step to, never returns it.
   entrant over the same orderings, held out by the region each was asked from, and refuses the table
   if counting every competitor the same predicts Google as well. An in-sample likelihood cannot tell
   a fitted weight from a memorised one, and a memorised one paints a map that looks decided.
-- **Only a pull spends.** A Places search is bought by a pull a person pressed for — a study's, or a scan's — unasked only
-  under `--spend-real-quota-i-am-human`; a build, `fit` and `strength` read only what is held. A
-  study that cannot be built out of that says so and opens on the rest.
-- **A billed answer is bought once.** Places answers are kept in the CLI's queries cache, outside the
+- **Only a pull spends.** A listing, a place or a pack is bought by a pull a person pressed for — a
+  study's, or a scan's — of the Via a person chose, unasked only under `--spend-real-quota-i-am-human`; a
+  build, `fit` and `strength` read only what is held. A study that cannot be built out of that says so
+  and opens on the rest.
+- **A billed answer is bought once.** Billed answers are kept in the CLI's queries cache, outside the
   work dir, since they were paid for. Bulk archives are free and cache in the work dir alone — the INSEE
   archive is ~87 MB. A 200 that is a refusal is never kept: it would answer for its request.
 - **Nothing in that cache expires.** An answer older than its kind's configured age is served anyway,
-  and its age rides onto the map beside the imputed flag. Google's daily search quota is the scarce
-  side, and refetching spends a day of it to learn what is mostly the same thing; a pull is the only
-  thing that re-asks. Age is a caption, never a trigger.
-- **A cache key covers everything its answer depends on**, so a changed input is a different file
-  rather than a stale one and nothing needs invalidating. An answer is keyed on the ground it is
+  and its age rides onto the map beside the imputed flag. What is billed is the scarce side, and
+  refetching spends it to learn what is mostly the same thing; a pull is the only thing that re-asks.
+  Age is a caption, never a trigger.
+- **A cache key covers everything its answer depends on but how far a listing was read and how fully
+  it describes**, so a changed input is a different file rather than a stale one and nothing needs
+  invalidating; those two the answer says itself, and it serves every ask it covers. An answer is keyed
+  on the ground it is
   about — a node of a lattice — never on the area that asked, so every study of a city shares it. A derived answer is cached only where it is
   reproducible from what is kept: the grid's shards keep the archive's own rows and re-parses them,
   because caching the floats would need a round-trip no text format gives.
-- **What a pull lacks is named, never guessed at.** No API key can read what is left of its
-  project's `SearchTextRequestPerDayPerProject`, so placement does not count one: it names the
-  searches a study lacks, and Google's refusal is what says the quota is spent.
+- **What a pull lacks is named, never guessed at.** No provider says what is left to spend — a Places
+  key's project quota, a DataForSEO balance — so placement does not count one: it names the listings a
+  study lacks, and the provider's refusal is what says it is spent.
 
 ## Sources are an enum
 
@@ -308,23 +330,25 @@ guess into authority.
 - **Residential demand only.** No traffic counts, no workplace population, no rent or premises
   availability. For a walk-in bay, passing traffic matters as much as who lives nearby.
 - **A competitor sits at its registered address**, which understates a mobile operator's reach.
-- **A tier is which search found a competitor.** Places shows no Business Profile category, so a
-  shop is filed under the first of the category's searches that returned it: one that only an
-  additional category's name search surfaced counts at that category's weight, whatever it is.
-- **A Places type is not a Business Profile category.** `primaryTypeDisplayName` names the Places
-  type, of which Table A has a few hundred, with no cleaning, detailing or handyman type among them,
-  and many competitors carry none. The category list in the map panel shows it beside the tiers as
-  evidence; nothing tiers by it.
+- **A tier is which listing found a competitor.** A shop is filed under the first of the category's
+  listings that returned it: one that only an additional category's name listing surfaced counts at
+  that category's weight, whatever it is or says it is.
+- **A place's kind is its describer's.** Places describes a Places type, of which Table A has a few
+  hundred, with no cleaning, detailing or handyman type among them, and many competitors carry none;
+  DataForSEO describes the Business Profile category Maps shows. Excluded names either, each reaching
+  only places described in its vocabulary. The category list in the map panel shows kinds beside the
+  tiers as evidence; nothing tiers by them.
 - **Every constant in a category is a guess with a sane magnitude**, not a fitted value. They are in
   the category so they can be argued with. Competitor weight is the exception: it comes out of
   `rank`, and the three things below are what that estimate cannot settle.
 - **Reviews cause rank and rank causes reviews.** A shop ranks well and is therefore seen, clicked
   and reviewed. The coefficient is co-movement, not causation, so the what-if reads "reviews
   associated with that rank" and never "reviews needed".
-- **The Places API ordering is not the local pack** a customer sees in Maps. It correlates with it;
-  it is a different list, from a different endpoint, with no personalisation and no map viewport. The
-  coverage layers draw that ordering — modelled as a share, or as the probe observed it — so a blue
-  field is a claim about the API's list, not about what a customer is shown.
+- **A listing's ordering is not the local pack** a customer sees in Maps. It correlates with it; Places'
+  is a different list, from a different endpoint, with no personalisation and no map viewport, and
+  DataForSEO's is Maps' list for a viewport no customer chose. The coverage layers draw that ordering —
+  modelled as a share, or as the probe observed it — so a blue field is a claim about a listing, not
+  about what a customer is shown.
 - **Name relevance is observed after Google's own filter.** These results came back *because* they
   matched the query, so the variation among them is compressed and the name coefficient rests on the
   businesses that sat at the censoring boundary.

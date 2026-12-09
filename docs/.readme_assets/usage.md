@@ -1,20 +1,21 @@
 ```sh
-# Every Places answer bought is kept in one sqlite file.
+# Every answer bought is kept in one sqlite file.
 #   queries_cache = "<path>";
-# A study run in the GUI is bought of Google Places.
+# Who may answer a run's listings, the run naming one: Google Places (billed on places_key), DataForSEO.
+#   listing = { places = { origin = "https://places.googleapis.com"; }; dataforseo = { login = "..."; password = "..."; origin = "https://api.dataforseo.com"; }; };
 #   places_key = "...";
 # The GUI draws on Google Maps.
 #   maps_key = "...";
-# How far a run reaches until the GUI says otherwise: pages of 20 per search (1 to
-# 3), and the lattice's step × 2^-precision (-2..2; unset: 0), refined only where a search was cut short.
-#   depth = 2;
+# How far a run reaches until the GUI says otherwise: places per listing (20 to 100 by 20), and the
+# lattice's step × 2^-precision (-2..2; unset: 0), refined only where a listing was cut short.
+#   depth = 40;
 #   precision = 1;
 # What answers a Maps pack scan: DataForSEO, or a headless Chromium of the tool's own; nothing is assumed.
 #   pack = { browser = { chromium = "<chrome-headless-shell>"; profile = "<dir>"; proxy = "direct"; }; };
 
 # Rank a business at every point of a grid around it, for a few terms: what the scan holds, and with
-# --buy what it lacks bought. A setup is JSON, as `gmaps_scan schema scan` describes it.
-gmaps_scan scan setup.json --buy -o read.json
+# --buy what it lacks bought of --via. A setup is JSON, as `gmaps_scan schema scan` describes it.
+gmaps_scan scan setup.json --buy --via data_for_seo -o read.json
 
 # Refit the ranking model over every ordering the work dir holds.
 gmaps_scan fit
@@ -28,7 +29,7 @@ gmaps_scan misc france pool --per ind --floor 2000
 ```
 
 From a checkout, the GUI on 127.0.0.1:52850: pick a category and a location side by side, `t` for
-another as a tab, `f` to find an open one; Run buys the pair, or updates it, as far as the pages and step beside it say. Right-click the map for a pin and its report.
+another as a tab, `f` to find an open one; Run buys the pair, or updates it, of whoever it names, as far as the depth and step beside it say. Right-click the map for a pin and its report.
 
 ```sh
 nix run .#dev                # every location under every category the work dir carries

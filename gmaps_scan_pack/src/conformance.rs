@@ -136,7 +136,11 @@ fn a_held_dataforseo_answer_is_rekeyed_as_the_ask_it_answers() {
 	assert_eq!(ask, lyon);
 	assert_eq!(held, serde_json::to_value(dataforseo::read(&answer).unwrap()).unwrap());
 	let once = r#"{"at":[45.764,4.8357],"depth":100,"device":"desktop","language":"fr","seo":"maps_pack","term":"plombier","zoom":15}"#;
-	assert_eq!(crate::rekeyed("seo:maps_pack", once, &held).unwrap(), Some((lyon, held.clone())), "as it was kept beside keyword data");
+	assert_eq!(
+		crate::rekeyed("seo:maps_pack", once, &held).unwrap(),
+		Some((lyon, held.clone())),
+		"as it was kept beside keyword data"
+	);
 	assert!(
 		crate::rekeyed("https://api.dataforseo.com/v3/serp/google/maps/live/advanced", &body, &dataforseo("no_task")).is_err(),
 		"a refusal is never held"

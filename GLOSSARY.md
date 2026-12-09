@@ -1,3 +1,5 @@
 - SAB: Service Area Business
+- listing: the places Google lists for a term about an area — within a tile, or near a searcher — in its order
+- via: who answers a run's listings and places: Google Places or DataForSEO
 - Maps pack: the places Google Maps lists for a term, centred on a point at a zoom, in its order, ads left out
 - keyword data: keywords Google Ads relates to some, and how often each is searched a month, where a point is

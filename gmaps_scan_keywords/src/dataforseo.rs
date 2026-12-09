@@ -147,7 +147,10 @@ pub(crate) fn rekeyed(url: &str, body: &str, answer: &Value) -> eyre::Result<Opt
 		let task = &parsed[0];
 		let text = |k: &str| task[k].as_str().ok_or_else(|| eyre::eyre!("{url}: no {k} in {body}"));
 		let at = text("location_coordinate")?;
-		let c: Vec<f64> = at.split(',').map(|c| c.parse::<f64>().wrap_err_with(|| format!("{url}: {at} is not a point"))).collect::<eyre::Result<_>>()?;
+		let c: Vec<f64> = at
+			.split(',')
+			.map(|c| c.parse::<f64>().wrap_err_with(|| format!("{url}: {at} is not a point")))
+			.collect::<eyre::Result<_>>()?;
 		eyre::ensure!(c.len() == 2, "{url}: {at} is not a point");
 		let words: Vec<String> = serde_json::from_value(task["keywords"].clone()).wrap_err_with(|| format!("{url}: its keywords in {body}"))?;
 		let terms = Terms::try_new(&words, LatLng { lat: c[0], lng: c[1] }, text("language_code")?).map_err(|e| eyre::eyre!("{url}: {}", e.0))?;

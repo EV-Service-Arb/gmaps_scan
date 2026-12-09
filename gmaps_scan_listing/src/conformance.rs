@@ -6,6 +6,11 @@ use serde_json::{Value, json};
 
 use crate::{Refused, Spent, dataforseo, places};
 
+const TILE: Bbox = Bbox {
+	lat: [45.7595, 45.7685],
+	lon: [4.8292, 4.8422],
+};
+
 fn recorded(path: &str) -> String {
 	std::fs::read_to_string(format!("{}/recorded/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
@@ -13,11 +18,6 @@ fn recorded(path: &str) -> String {
 fn dataforseo(path: &str) -> Value {
 	serde_json::from_str(&recorded(&format!("dataforseo/{path}.json"))).unwrap()
 }
-
-const TILE: Bbox = Bbox {
-	lat: [45.7595, 45.7685],
-	lon: [4.8292, 4.8422],
-};
 
 fn places(path: &str) -> Value {
 	serde_json::from_str(&recorded(&format!("places/{path}.json"))).unwrap()

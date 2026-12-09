@@ -13,12 +13,6 @@ use serde::{Deserialize, Serialize};
 
 /// What answers the Maps pack, as its host configured it.
 pub struct Packs(Source);
-
-enum Source {
-	DataForSeo(dataforseo::Account),
-	Browser(browser::Browser),
-}
-
 impl Packs {
 	pub async fn answer(&self, at: &PackAt) -> Result<Pack, Refused> {
 		match &self.0 {
@@ -76,6 +70,18 @@ pub enum Refused {
 	/// Nothing more is asked until a person fixes it.
 	Run(String),
 }
+
+/// A pack a host held under a request it was once keyed by, re-expressed as the ask it answers and its
+/// neutral form; none for a request no pack was ever kept under; an error for an answer that is a refusal.
+// shortcut: exists for the hosts' caches' migrations, out once no cache holds such a row
+pub fn rekeyed(url: &str, body: &str, answer: &serde_json::Value) -> eyre::Result<Option<(PackAt, serde_json::Value)>> {
+	dataforseo::rekeyed(url, body, answer)
+}
+
+enum Source {
+	DataForSeo(dataforseo::Account),
+	Browser(browser::Browser),
+}
 impl fmt::Display for Refused {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
@@ -94,11 +100,4 @@ impl TryFrom<Config> for Packs {
 			Config::Browser(b) => Source::Browser(browser::Browser::try_from(b)?),
 		}))
 	}
-}
-
-/// A pack a host held under a request it was once keyed by, re-expressed as the ask it answers and its
-/// neutral form; none for a request no pack was ever kept under; an error for an answer that is a refusal.
-// shortcut: exists for the hosts' caches' migrations, out once no cache holds such a row
-pub fn rekeyed(url: &str, body: &str, answer: &serde_json::Value) -> eyre::Result<Option<(PackAt, serde_json::Value)>> {
-	dataforseo::rekeyed(url, body, answer)
 }
