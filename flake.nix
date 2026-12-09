@@ -60,12 +60,12 @@
         # Written per country and tally, so two denominators of the same tally overwrite each other.
         misc = pkgs.writeShellApplication {
           name = "misc-map";
-          runtimeInputs = with pkgs; [ rust git pkg-config openssl mold xdg-utils tailwindcss_4 ];
+          runtimeInputs = with pkgs; [ git xdg-utils ];
           text = ''
             [ $# -ge 2 ] || { echo "usage: nix run .#misc <country> <tally> [--per <column>] [--floor <n>]" >&2; exit 1; }
             cd "$(git rev-parse --show-toplevel)"
             out="''${XDG_CACHE_HOME:-$HOME/.cache}/gmaps_scan/out/misc-$1-$2.html"
-            cargo run -p gmaps_scan_cli -- misc "$@" --out "$out"
+            nix develop -c cargo run -p gmaps_scan_cli -- misc "$@" --out "$out"
             xdg-open "$out"
           '';
         };
@@ -101,13 +101,17 @@
             target/wasm32-unknown-unknown/debug/gmaps_scan_web.wasm
         '';
         # `dev [-c <category>] [-o] [--spend-real-quota-i-am-human]` — the GUI, from this checkout
+        # cargo runs in the devshell: its .cargo/local.toml wrapper refuses any cargo outside it
         dev = pkgs.writeShellApplication {
           name = "dev";
-          runtimeInputs = with pkgs; [ rust git pkg-config openssl mold wasm-bindgen-cli tailwindcss_4 xdg-utils ];
+          runtimeInputs = with pkgs; [ git xdg-utils ];
           text = ''
             cd "$(git rev-parse --show-toplevel)"
-            ${client "target/site"}
-            exec cargo run -p gmaps_scan_cli -- view --port ${toString SA_PORTS} --site target/site "$@"
+            exec nix develop -c ${pkgs.writeShellScript "dev-in-shell" ''
+              set -eu
+              ${client "target/site"}
+              exec cargo run -p gmaps_scan_cli -- view --port ${toString SA_PORTS} --site target/site "$@"
+            ''} "$@"
           '';
         };
         help = pkgs.writeShellApplication {
