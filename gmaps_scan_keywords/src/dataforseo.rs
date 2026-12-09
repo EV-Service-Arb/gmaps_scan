@@ -2,11 +2,13 @@
 //! read here and nowhere else:
 //!
 //! ```text
-//! the request refused (any status but 20000)               → Run
-//! 401xx, 402xx, of the request or of its task: the account → Run
-//! 20000 with `tasks: []` (seen live, billed nothing)       → Ask
-//! the task refused otherwise                               → Ask
-//! `result: null`                                           → Google Ads knows none of them
+//! the request refused (any status but 20000)              → Run
+//! 40102, of its task: answered, of nothing                → Google Ads knows none of them
+//! 40101, 40103, 40105–40107, of its task: this task alone → Ask
+//! other 401xx, 402xx, of its task: the account            → Run
+//! 20000 with `tasks: []` (seen live, billed nothing)      → Ask
+//! the task refused otherwise                              → Ask
+//! `result: null`                                          → Google Ads knows none of them
 //! ```
 use std::time::Duration;
 
@@ -23,6 +25,9 @@ const IDEAS: &str = "/v3/keywords_data/google_ads/keywords_for_keywords/live";
 const VOLUMES: &str = "/v3/keywords_data/google_ads/search_volume/live";
 /// Where keyword data was once kept under DataForSEO's own request.
 const API: &str = "https://api.dataforseo.com";
+
+/// "No Search Results": the task answered, of nothing.
+const NOTHING: u64 = 40102;
 
 pub(crate) struct Account {
 	http: reqwest::Client,
@@ -95,7 +100,8 @@ fn task(answer: &Value) -> Result<&Value, Refused> {
 		return Err(Refused::Ask(format!("DataForSEO answered with no task ({} asked), billing nothing", answer["tasks_count"])));
 	};
 	match task["status_code"].as_u64() {
-		Some(20000) => Ok(task),
+		Some(20000 | NOTHING) => Ok(task),
+		Some(40101 | 40103 | 40105..=40107) => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
 		Some(40100..=40299) => Err(Refused::Run(format!("DataForSEO refused the account: {}", said(task)))),
 		_ => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
 	}

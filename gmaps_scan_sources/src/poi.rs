@@ -15,7 +15,6 @@ use gmaps_scan_core::{Around, Ask, Category, Country, Fields, HeldOut, Key, Kind
 use indexmap::IndexMap;
 
 use crate::{
-	Frame,
 	lattice::{Tile, Tiles, quadrants},
 	work::{Kind, Work, covers},
 };
@@ -64,7 +63,7 @@ pub struct Ranking {
 /// holds over every tile.
 pub struct Inventory {
 	pub pois: Vec<Poi>,
-	/// What Excluded dropped in the frame, each filed under the tier its listing would have given it.
+	/// What Excluded dropped in the study's tiles, each filed under the tier its listing would have given it.
 	pub excluded: Vec<Poi>,
 	pub obs: Vec<Ranking>,
 	/// Listings this was answered with: what a pull asks again, if every tile fills as it did.
@@ -148,7 +147,7 @@ impl Inventory {
 /// holds an excluded word or it is described as an excluded type or category: then it is
 /// [`Inventory::excluded`]. Which listing found a place is what it is filed under. Every tile's answer is
 /// read, whatever its level; an ordering is only ever one as Google handed it back.
-pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> Result<Inventory> {
+pub fn cached(category: &Category, tiles: Tiles, work: &Work) -> Result<Inventory> {
 	let tiers = tiers(category)?;
 	let queries = queries(category)?;
 	let start = work.calls(Kind::Inventory);
@@ -214,8 +213,8 @@ pub fn cached(category: &Category, tiles: Tiles, frame: &Frame, work: &Work) -> 
 				Some(Described::Category { id: Some(id), .. }) => x.categories.contains(id),
 				Some(Described::Category { id: None, .. }) | None => false,
 			};
-		// a tile reaches past the frame, and what it found there is someone else's map
-		if !frame.contains(p.at) {
+		// a coarser tile reaches past the study's own, and what it found there is someone else's map
+		if !tiles.tiles.iter().take_while(|t| t.level == 0).any(|t| t.node.tile.contains(p.at)) {
 			continue;
 		}
 		let poi = Poi {

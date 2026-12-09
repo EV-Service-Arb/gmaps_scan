@@ -62,7 +62,14 @@ fn clermont_core() {
 		}),
 	}));
 	let p = built(&study, &Dir::new("clermont_core"));
-	insta::assert_snapshot!(format!("{:?} {} m, a node every {} m", p.center, p.radius_m, p.sampling.step_m), @"[45.783323, 3.096006] 2603 m, a node every 1400 m");
+	insta::assert_snapshot!(format!("{:?} {} m, a node every {} m", p.center, p.radius_m, p.sampling.step_m), @"[45.7797, 3.0865] 3030 m, a node every 1500 m");
+	assert_eq!(p.center, [45.7797, 3.0865], "a city stands on its town hall");
+	let centres: Vec<[f64; 2]> = p.ring.chunks(8).map(|r| [(r[1] + r[3] + r[5] + r[7]) / 4., (r[0] + r[2] + r[4] + r[6]) / 4.]).collect();
+	assert!(
+		centres.iter().all(|&c| p.sampling.nodes.iter().any(|n| n.tile.contains(c))),
+		"a cell is drawn only where the sweep lists"
+	);
+	assert!(p.sampling.nodes.iter().all(|n| centres.iter().any(|&c| n.tile.contains(c))), "and over every tile it lists");
 	assert_eq!(
 		p.name, "Service d'esthétique automobile·FR·clermont-ferrand",
 		"the study names itself off its trade, country and area"
@@ -75,13 +82,13 @@ fn clermont_core() {
 	];
 	lines.extend(p.layers.iter().map(|l| format!("{:<15} {:.1}", l.name, sum(&l.values))));
 	insta::assert_snapshot!(lines.join("\n"), @"
-	cells           465
-	imputed         45
-	Demand          65138.8
-	Population      105170.5
-	Standard of living (€/yr) 11398260.2
-	Estimated cars  56916.8
-	Households      58640.3
+	cells           897
+	imputed         146
+	Demand          103068.1
+	Population      153451.5
+	Standard of living (€/yr) 24026300.1
+	Estimated cars  84236.4
+	Households      82971.5
 	");
 }
 

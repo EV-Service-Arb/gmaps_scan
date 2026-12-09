@@ -264,6 +264,18 @@ pub fn place_at(source: GridSource, vintage: u16, at: [f64; 2], work: &Work) -> 
 	Ok(code.to_owned())
 }
 
+/// Where commune `place`'s town hall stands, [lat, lon], as the commune list places it.
+pub(crate) fn town_hall(source: GridSource, place: &str, work: &Work) -> Result<[f64; 2]> {
+	ensure!(source == GridSource::InseeFilosofi200m, "the {source:?} grid names no commune a town hall is of");
+	let url = format!("https://geo.api.gouv.fr/communes/{place}?fields=mairie");
+	let (c, at) = work.cached_get(&url, &format!("mairie_{place}.json"))?;
+	work.record(Kind::Communes, at);
+	let [Some(lon), Some(lat)] = [0, 1].map(|i| c["mairie"]["coordinates"][i].as_f64()) else {
+		bail!("{url} places no town hall: {c}")
+	};
+	Ok([lat, lon])
+}
+
 /// The shards meeting the LAEA square `lo`..`hi`, in metres.
 fn span(a: &Archive, lo: [f64; 2], hi: [f64; 2]) -> impl Iterator<Item = Shard> + use<> {
 	let side = (i64::from(a.res_m) * SHARD) as f64;

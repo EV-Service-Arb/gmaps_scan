@@ -1,4 +1,4 @@
-//! What is drawn of an area: one circle. Cells and competitors are taken inside it.
+//! The circle an area frames: the lattice's tiles that meet it are what a study lists and draws.
 use gmaps_scan_core::grid::Bbox;
 
 pub(crate) const M_PER_DEG: f64 = 111_320.;

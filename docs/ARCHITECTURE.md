@@ -65,7 +65,7 @@ documents, never to the code.
 ```
 
 A study is a `Definition` (`_core`): an area (a city by the grid's place code, framed by its Core,
-its Hull or a radius about its centre, or a point and a radius) and a category. The category drives
+its Hull or a radius about its town hall, or a point and a radius) and a category. The category drives
 the billed half. The sweep searches its trade's name in the country's language and each of its
 keywords, then each additional Google category's name. A competitor's tier is the first of those
 whose search found it — the trade's, then each additional in order — unless Excluded drops it
@@ -139,9 +139,10 @@ Every listing of a study is asked from the nodes of a sampling lattice (`_source
 sweep lists the square tile around a node, the probe stands on the node, near it over the tile's area
 as a circle. The step is read off population, so a tile holds about `PEOPLE_PER_NODE` people and its
 listing mostly ends within a pull's depth; whoever ranks under the depth in a full tile is not on the
-map until a finer precision lists its quadrants. A city's lattice is the
-city's own — its origin the city's centre, its step off everyone in its Core — whatever covers it,
-so every study of that city asks the same tiles and reuses what any of them bought. A point's lattice
+map until a finer precision lists its quadrants. An area's frame only picks the tiles that meet it: the
+cells and competitors a study draws are those its tiles cover, all of what it buys. A city's lattice is
+the city's own — its origin the town hall, as the commune list places it, its step off everyone in its
+Core — whatever covers it, so every study of that city asks the same tiles and reuses what any of them bought. A point's lattice
 is its own and shared by nothing. A step is a pull's (`Reach::precision`), never an area's.
 
 Each listing is kept beside the node it was asked from (where, its step, its step before rounding), not

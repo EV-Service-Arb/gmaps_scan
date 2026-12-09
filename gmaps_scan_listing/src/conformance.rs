@@ -202,6 +202,25 @@ fn a_refusal_sits_a_key_out_or_stops_the_run() {
 		"another key would make the same mistake"
 	);
 	assert!(matches!(places::answered(503, "unavailable"), Err(Refused::Ask(_))));
+	let mut none = dataforseo("mobile");
+	none["tasks"][0]["status_code"] = json!(40102);
+	none["tasks"][0]["status_message"] = json!("No Search Results.");
+	none["tasks"][0]["result"] = Value::Null;
+	assert_eq!(
+		dataforseo::listed(&none, Around::Tile(TILE), 100),
+		Ok(Listed {
+			places: Vec::new(),
+			depth: 100,
+			more: false
+		}),
+		"40102: Maps found nothing there, which is no account's"
+	);
+	assert!(matches!(dataforseo::profiled(&none, "x"), Err(Refused::Ask(_))), "no profile of it");
+	for code in [40101, 40103] {
+		let mut task = dataforseo("mobile");
+		task["tasks"][0]["status_code"] = json!(code);
+		assert!(matches!(dataforseo::listed(&task, Around::Tile(TILE), 100), Err(Refused::Ask(_))), "{code}: this task alone");
+	}
 	for code in [40200, 40210, 40202] {
 		let mut task = dataforseo("mobile");
 		task["tasks"][0]["status_code"] = json!(code);

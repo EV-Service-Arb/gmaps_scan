@@ -98,6 +98,11 @@ fn a_refusal_is_its_asks_or_its_runs() {
 	let mut none = dataforseo("mobile");
 	none["tasks"][0]["result"][0]["items"] = Value::Null;
 	assert_eq!(dataforseo::read(&none), Ok(Pack::default()), "Maps listed nothing there");
+	let mut none = dataforseo("mobile");
+	none["tasks"][0]["status_code"] = json!(40102);
+	none["tasks"][0]["status_message"] = json!("No Search Results.");
+	none["tasks"][0]["result"] = Value::Null;
+	assert_eq!(dataforseo::read(&none), Ok(Pack::default()), "40102: Maps found nothing there, which is no account's");
 
 	assert!(matches!(browser::wall("https://www.google.com/sorry/index?continue=x"), Err(Refused::Run(_))));
 	assert_eq!(browser::wall("https://consent.google.com/m?continue=x"), Ok(true), "answered");

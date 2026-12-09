@@ -181,11 +181,11 @@ impl Area {
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Cover {
-	/// About the city's centre: the smallest radius holding 80 % of its people.
+	/// About the town hall: the smallest radius holding 80 % of its people.
 	Core,
 	/// About any centre: the smallest circle holding 90 % of its people.
 	Hull,
-	/// Metres about the city's centre.
+	/// Metres about the town hall.
 	Radius(f64),
 }
 

@@ -3,7 +3,7 @@
 //! around a node; the probe and a ranking stand on the node itself.
 //!
 //! The step is read off population, so a tile holds about [`PEOPLE_PER_NODE`] people. A city's
-//! lattice is its own — square, origin at its centre, step off its Core circle — whatever the study,
+//! lattice is its own — square, origin at its town hall, step off its Core circle — whatever the study,
 //! so every study of that city asks the same tiles.
 use eyre::{Result, ensure};
 use gmaps_scan_core::{Area, Cover, Definition, MAX_PRECISION, Node, Sampling, grid::Bbox};
@@ -290,7 +290,7 @@ pub struct Ground {
 	pub lattice: Lattice,
 }
 
-/// Out of the grid alone, which is the same under one vintage on every host.
+/// Out of the grid, the same under one vintage on every host, and a city's town hall as its host first fetched it.
 pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -> Result<Ground> {
 	let people_in = |frame: &Frame| -> Result<f64> {
 		let g = grid::load(source, vintage, frame.bbox(), work)?;
@@ -302,9 +302,7 @@ pub fn ground(def: &Definition, source: GridSource, vintage: u16, work: &Work) -
 			let cells = grid::city(source, vintage, place, work)?;
 			let total: f64 = cells.iter().map(|(_, p)| p).sum();
 			ensure!(total > 0., "nobody lives in place {place:?}");
-			let r6 = |v: f64| (v * 1e6).round() / 1e6;
-			let mean = |k: usize| r6(cells.iter().map(|(at, p)| at[k] * p).sum::<f64>() / total);
-			let at = [mean(0), mean(1)];
+			let at = grid::town_hall(source, place, work)?;
 			let core = Frame {
 				center: at,
 				radius_m: holding(&cells, at, CORE * total),

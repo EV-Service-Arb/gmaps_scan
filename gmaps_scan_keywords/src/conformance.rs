@@ -32,6 +32,11 @@ fn dataforseo_reads_keywords_and_refuses_as_every_source_does() {
 		]
 	);
 	assert_eq!(dataforseo::keywords(&answered(serde_json::Value::Null)).unwrap(), [], "Google Ads knows none of them");
+	let mut none = ok.clone();
+	none["tasks"][0]["status_code"] = json!(40102);
+	none["tasks"][0]["status_message"] = json!("No Search Results.");
+	none["tasks"][0]["result"] = serde_json::Value::Null;
+	assert_eq!(dataforseo::keywords(&none).unwrap(), [], "40102: none found, which is no account's");
 	let mut task = ok.clone();
 	task["tasks"][0]["status_code"] = json!(40104);
 	assert!(matches!(dataforseo::keywords(&task), Err(Refused::Run(_))), "the account, at the task");

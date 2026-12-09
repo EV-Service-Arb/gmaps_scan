@@ -31,10 +31,6 @@ fn a_full_tile_is_asked_no_further() {
 	}
 	let held = Answers::default();
 	let work = Work::at(&dir, Box::new(held.clone()));
-	let frame = Frame {
-		center: [45.77, 3.08],
-		radius_m: 4000.,
-	};
 	let nodes: Vec<Node> = [[45.76, 3.07], [45.78, 3.09]]
 		.into_iter()
 		.map(|at| Node {
@@ -44,13 +40,15 @@ fn a_full_tile_is_asked_no_further() {
 			raw_m: 1400.,
 		})
 		.collect();
-	let asks = poi::cached(&plumber(), nodes.to_vec().into(), &frame, &work).unwrap().asks(WHOLE).unwrap();
+	let asks = poi::cached(&plumber(), nodes.to_vec().into(), &work).unwrap().asks(WHOLE).unwrap();
 	assert_eq!(asks.len(), nodes.len(), "one listing of each tile");
 	for (t, a) in asks.iter().enumerate() {
-		let places: Vec<_> = (0..60).map(|i| crate::place(&format!("{t}-{i}"), "Plomberie", [45.77, 3.08], serde_json::Value::Null)).collect();
+		let places: Vec<_> = (0..60)
+			.map(|i| crate::place(&format!("{t}-{i}"), "Plomberie", a.node().unwrap().at, serde_json::Value::Null))
+			.collect();
 		held.answer(a, listed(&places, true));
 	}
-	let inv = poi::cached(&plumber(), nodes.to_vec().into(), &frame, &work).unwrap();
+	let inv = poi::cached(&plumber(), nodes.to_vec().into(), &work).unwrap();
 	assert!(inv.asks(WHOLE).unwrap().is_empty(), "{} more listings after one to the depth", inv.asks(WHOLE).unwrap().len());
 	assert_eq!(inv.calls, asks.len());
 	assert_eq!(inv.pois.len(), asks.len() * 60);

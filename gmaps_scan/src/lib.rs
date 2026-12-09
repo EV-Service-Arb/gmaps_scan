@@ -9,6 +9,7 @@ use eyre::{Result, WrapErr, bail, ensure};
 use gmaps_scan_core::{
 	Area, Around, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, Reach, SamplingOut, Scale, Searches,
 	TierOut,
+	grid::Bbox,
 	model::CUTOFF,
 	payload,
 	rank::{self, Biz, Feats, Rank, Shop},
@@ -74,9 +75,17 @@ impl Study {
 
 	/// Fails on the first expression that does not hold against the source's columns, before any
 	/// POI call is made.
-	fn cells(&self, frame: &Frame, work: &Work) -> Result<Cells> {
-		let mut grid = grid::load(self.grid.source, self.grid.vintage, frame.bbox(), work)?;
-		grid.retain(|c| frame.contains(c.centre()));
+	fn cells(&self, nodes: &[Node], work: &Work) -> Result<Cells> {
+		let bbox = nodes
+			.iter()
+			.map(|n| n.tile)
+			.reduce(|a, b| Bbox {
+				lat: [a.lat[0].min(b.lat[0]), a.lat[1].max(b.lat[1])],
+				lon: [a.lon[0].min(b.lon[0]), a.lon[1].max(b.lon[1])],
+			})
+			.expect("a study stands on a node");
+		let mut grid = grid::load(self.grid.source, self.grid.vintage, bbox, work)?;
+		grid.retain(|c| nodes.iter().any(|n| n.tile.contains(c.centre())));
 		ensure!(!grid.is_empty(), "no cell's centre falls inside {}", self.name);
 		let n = grid.len();
 
@@ -117,7 +126,7 @@ impl Study {
 		self.keep(work)?;
 		let Some(c) = &self.def.category else { return Ok(Vec::new()) };
 		let s = self.sampled(work)?;
-		poi::cached(c, s.tiles, &s.frame, work)?.asks(reach)
+		poi::cached(c, s.tiles, work)?.asks(reach)
 	}
 
 	/// What a pull of this study at `reach` buys, as [`asks`](Self::asks) does.
@@ -131,7 +140,7 @@ impl Study {
 			});
 		};
 		let s = self.sampled(work)?;
-		poi::cached(c, s.tiles, &s.frame, work)?.quote(reach)
+		poi::cached(c, s.tiles, work)?.quote(reach)
 	}
 
 	/// How its category files what is held, and what a pull at `reach` lacks: a preview, so the
@@ -143,7 +152,7 @@ impl Study {
 			.as_ref()
 			.ok_or_else(|| eyre::eyre!("{} is an area on its own, with nothing to file", self.name))?;
 		let s = self.sampled(work)?;
-		let inv = poi::cached(c, s.tiles, &s.frame, work)?;
+		let inv = poi::cached(c, s.tiles, work)?;
 		Ok(gmaps_scan_core::Filing {
 			tiers: poi::tiers(c)?.into_iter().map(|(name, weight)| TierOut { name, weight }).collect(),
 			lacking: inv.quote(reach)?,
@@ -157,7 +166,7 @@ impl Study {
 	pub fn build(&self, work: &Work) -> Result<Payload> {
 		self.keep(work)?;
 		let s = self.sampled(work)?;
-		let cells = self.cells(&s.frame, work)?;
+		let cells = self.cells(&s.nodes, work)?;
 		let n = cells.grid.len();
 		let mut ring = Vec::with_capacity(n * 8);
 		for c in &cells.grid.cells {
@@ -196,7 +205,7 @@ impl Study {
 		let (trade, notice) = match &self.def.category {
 			None => (None, None),
 			Some(c) => {
-				let inv = poi::cached(c, tiles, &s.frame, work)?;
+				let inv = poi::cached(c, tiles, work)?;
 				let asked = probe::cached(work, &plan(c, &s))?;
 				sampling.held = Some(inv.held.clone());
 				let missing: usize = inv.held.iter().map(|h| h.asks - h.held).sum();

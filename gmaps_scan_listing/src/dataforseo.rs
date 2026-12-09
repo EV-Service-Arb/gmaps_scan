@@ -2,11 +2,13 @@
 //! request, on the host's account. Every quirk of its answers is read here and nowhere else:
 //!
 //! ```text
-//! the request refused (any status but 20000)               → Run
-//! 401xx, 402xx, of the request or of its task: the account → Run
-//! 20000 with `tasks: []` (seen live, billed nothing)       → Ask
-//! the task refused otherwise                               → Ask
-//! `items: null`                                            → Maps listed nothing there
+//! the request refused (any status but 20000)              → Run
+//! 40102, of its task: answered, of nothing                → Maps listed nothing there
+//! 40101, 40103, 40105–40107, of its task: this task alone → Ask
+//! other 401xx, 402xx, of its task: the account            → Run
+//! 20000 with `tasks: []` (seen live, billed nothing)      → Ask
+//! the task refused otherwise                              → Ask
+//! `items: null`                                           → Maps listed nothing there
 //! a SERP is read by the hundred, each hundred a task's price
 //! ```
 //!
@@ -37,6 +39,9 @@ pub(crate) const VIEWPORT: Viewport = Viewport {
 /// Metres a pixel spans at zoom 0 on the equator, in Web Mercator.
 const M_PER_PX: f64 = 156_543.033_92;
 const M_PER_DEG: f64 = 111_320.;
+
+/// "No Search Results": the task answered, of nothing.
+const NOTHING: u64 = 40102;
 
 pub(crate) struct Account {
 	http: reqwest::Client,
@@ -130,7 +135,8 @@ fn task(answer: &Value) -> Result<&Value, Refused> {
 		return Err(Refused::Ask(format!("DataForSEO answered with no task ({} asked), billing nothing", answer["tasks_count"])));
 	};
 	match task["status_code"].as_u64() {
-		Some(20000) => Ok(task),
+		Some(20000 | NOTHING) => Ok(task),
+		Some(40101 | 40103 | 40105..=40107) => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
 		Some(40100..=40299) => Err(Refused::Run(format!("DataForSEO refused the account: {}", said(task)))),
 		_ => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
 	}
@@ -160,15 +166,21 @@ fn organic(answer: &Value) -> Result<Vec<Place>, Refused> {
 pub(crate) fn listed(answer: &Value, around: Around, to: u8) -> Result<Listed, Refused> {
 	let mut places = organic(answer)?;
 	if let Around::Tile(t) = around {
-		places.retain(|p| (t.lat[0]..=t.lat[1]).contains(&p.at[0]) && (t.lon[0]..=t.lon[1]).contains(&p.at[1]));
+		places.retain(|p| t.contains(p.at));
 	}
-	let listed = answer["tasks"][0]["result"][0]["items_count"]
-		.as_u64()
-		.ok_or_else(|| Refused::Run(format!("DataForSEO's SERP no longer counts its items: {}", answer["tasks"][0]["result"][0])))?;
+	let task = task(answer)?;
+	let more = match task["status_code"].as_u64() {
+		Some(NOTHING) => false,
+		_ =>
+			task["result"][0]["items_count"]
+				.as_u64()
+				.ok_or_else(|| Refused::Run(format!("DataForSEO's SERP no longer counts its items: {}", task["result"][0])))?
+				>= u64::from(to),
+	};
 	Ok(Listed {
 		places: places.into_iter().map(Listee::Place).collect(),
 		depth: to,
-		more: listed >= u64::from(to),
+		more,
 	})
 }
 
