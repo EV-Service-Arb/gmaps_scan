@@ -325,7 +325,8 @@ mod tests {
 			}
 		})
 		.unwrap();
-		assert!(!billed.is_empty() && billed.iter().all(|&u| u == 0.002), "each listing told as DataForSEO billed it: {billed:?}");
+		assert!(!billed.is_empty(), "each listing told as DataForSEO billed it: {billed:?}");
+		assert!(billed.iter().all(|&u| u == 0.002), "each listing told as DataForSEO billed it: {billed:?}");
 		let built = gmaps_scan::load(&def).unwrap().build(&works().unwrap()).unwrap();
 		assert!(built.notice.is_none(), "{:?}", built.notice);
 		let pois = built.trade.expect("DataForSEO's listings found a competitor").pois;

@@ -150,7 +150,7 @@ pub fn serve(
 					let mut slot = slot.lock_owned().await;
 					// the slot goes with it: a page that left does not stop a run
 					let payload = blocking(format!("running {}", def.name()), move || {
-						pulling.send_replace(Some(Progress::new(buyer.quote(&def, order.reach, order.again)?, order.via)?));
+						pulling.send_replace(Some(Progress::try_new(buyer.quote(&def, order.reach, order.again)?, order.via)?));
 						let began = std::time::Instant::now();
 						let ran = buyer.run(&def, order, &mut |t| {
 							pulling.send_modify(|p| p.as_mut().expect("set before the run").hear(t, began.elapsed().as_secs_f64()))

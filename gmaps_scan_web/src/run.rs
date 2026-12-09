@@ -573,7 +573,7 @@ pub(crate) struct Progress {
 }
 impl Progress {
 	#[cfg(feature = "ssr")]
-	pub(crate) fn new(quote: Quote, via: gmaps_scan_core::Via) -> eyre::Result<Self> {
+	pub(crate) fn try_new(quote: Quote, via: gmaps_scan_core::Via) -> eyre::Result<Self> {
 		let p = quote.vias.into_iter().find(|p| p.via == via).ok_or_else(|| eyre::eyre!("{via} answers no pull here"))?;
 		let (_, listing_usd) = p.units.map_err(|why| eyre::eyre!(why))?;
 		Ok(Self {

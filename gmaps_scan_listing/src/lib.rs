@@ -74,22 +74,6 @@ pub struct Price {
 	pub usd: f64,
 }
 
-/// The most `ask` can spend of `via`: what a quote is bounded by. A depth `via` cannot read is refused here,
-/// before anything is asked.
-fn most(ask: &Ask, via: Via) -> Result<Price, Refused> {
-	match ask {
-		Ask::Listing { depth, fields, .. } => listing_most(*depth, *fields, via),
-		Ask::Place { .. } => Ok(Price {
-			units: 1,
-			usd: match via {
-				Via::Places => places::usd(places::Mask::Details),
-				Via::DataForSeo => dataforseo::PROFILE_USD,
-			},
-		}),
-		Ask::Pack(_) | Ask::Keywords(_) => unreachable!("a pack or keyword data is no listing's to answer"),
-	}
-}
-
 /// [`most`] of a listing to `depth`, whatever it lists.
 pub fn listing_most(depth: u8, fields: Fields, via: Via) -> Result<Price, Refused> {
 	Ok(match via {
@@ -161,6 +145,37 @@ pub enum Refused {
 	/// The Places key it was asked on is spent for a window: a host with others asks on the next.
 	Key(Spent),
 }
+
+/// A place's details a host held under the URL it was once asked at, re-expressed as the place it
+/// describes; an error for any other request, or an answer that is a refusal.
+// shortcut: exists for the hosts' caches' one migration, out once no cache holds such a row
+pub fn rekeyed_place(url: &str, answer: &serde_json::Value) -> eyre::Result<(Key, serde_json::Value)> {
+	places::rekeyed_place(url, answer)
+}
+
+/// A legacy Places text search: its first page's body, and the answers to it and each page chained after it
+/// by token, in order, as the listing it answers asked in `country`'s language — the one place a key states a
+/// language that was not sent, Places having answered in the region's.
+// shortcut: exists for the hosts' caches' one migration, out once no cache holds such a row
+pub fn rekeyed_listing(body: &str, pages: &[&serde_json::Value], country: Country) -> eyre::Result<(Key, serde_json::Value)> {
+	places::rekeyed_listing(body, pages, country)
+}
+
+/// The most `ask` can spend of `via`: what a quote is bounded by. A depth `via` cannot read is refused here,
+/// before anything is asked.
+fn most(ask: &Ask, via: Via) -> Result<Price, Refused> {
+	match ask {
+		Ask::Listing { depth, fields, .. } => listing_most(*depth, *fields, via),
+		Ask::Place { .. } => Ok(Price {
+			units: 1,
+			usd: match via {
+				Via::Places => places::usd(places::Mask::Details),
+				Via::DataForSeo => dataforseo::PROFILE_USD,
+			},
+		}),
+		Ask::Pack(_) | Ask::Keywords(_) => unreachable!("a pack or keyword data is no listing's to answer"),
+	}
+}
 impl fmt::Display for Refused {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
@@ -180,21 +195,6 @@ impl TryFrom<Config> for Listings {
 			dataforseo: c.dataforseo.map(dataforseo::Account::try_from).transpose()?,
 		})
 	}
-}
-
-/// A place's details a host held under the URL it was once asked at, re-expressed as the place it
-/// describes; an error for any other request, or an answer that is a refusal.
-// shortcut: exists for the hosts' caches' one migration, out once no cache holds such a row
-pub fn rekeyed_place(url: &str, answer: &serde_json::Value) -> eyre::Result<(Key, serde_json::Value)> {
-	places::rekeyed_place(url, answer)
-}
-
-/// A legacy Places text search: its first page's body, and the answers to it and each page chained after it
-/// by token, in order, as the listing it answers asked in `country`'s language — the one place a key states a
-/// language that was not sent, Places having answered in the region's.
-// shortcut: exists for the hosts' caches' one migration, out once no cache holds such a row
-pub fn rekeyed_listing(body: &str, pages: &[&serde_json::Value], country: Country) -> eyre::Result<(Key, serde_json::Value)> {
-	places::rekeyed_listing(body, pages, country)
 }
 
 fn keyless() -> Refused {
