@@ -1,8 +1,8 @@
 //! What every source answers alike, each held to it against what it was recorded answering: Maps' order,
 //! ads left out, Places' ids else `cid:`, the depth, an empty listing, and which refusals stop a run.
 use gmaps_scan_core::{
+	pack::{Pack, PackAt},
 	scan::Device,
-	seo::{self, Pack},
 };
 use serde_json::{Value, json};
 
@@ -124,44 +124,40 @@ fn the_browser_asks_maps_own_list_at_each_offset() {
 fn a_held_dataforseo_answer_is_rekeyed_as_the_ask_it_answers() {
 	let answer = dataforseo("desktop");
 	let body = json!([{"keyword": "plombier", "location_coordinate": "45.764,4.8357,15z", "language_code": "fr", "device": "desktop", "depth": 100}]).to_string();
-	let (ask, held) = crate::rekeyed("https://api.dataforseo.com/v3/serp/google/maps/live/advanced", &body, &answer).unwrap();
-	assert_eq!(
-		ask,
-		seo::Ask::MapsPack {
-			term: "plombier".into(),
-			at: LYON,
-			zoom: 15,
-			device: Device::Desktop,
-			language: "fr".into(),
-			depth: 100,
-		}
-	);
+	let (ask, held) = crate::rekeyed("https://api.dataforseo.com/v3/serp/google/maps/live/advanced", &body, &answer).unwrap().unwrap();
+	let lyon = PackAt {
+		term: "plombier".into(),
+		at: LYON,
+		zoom: 15,
+		device: Device::Desktop,
+		language: "fr".into(),
+		depth: 100,
+	};
+	assert_eq!(ask, lyon);
 	assert_eq!(held, serde_json::to_value(dataforseo::read(&answer).unwrap()).unwrap());
+	let once = r#"{"at":[45.764,4.8357],"depth":100,"device":"desktop","language":"fr","seo":"maps_pack","term":"plombier","zoom":15}"#;
+	assert_eq!(crate::rekeyed("seo:maps_pack", once, &held).unwrap(), Some((lyon, held.clone())), "as it was kept beside keyword data");
 	assert!(
 		crate::rekeyed("https://api.dataforseo.com/v3/serp/google/maps/live/advanced", &body, &dataforseo("no_task")).is_err(),
 		"a refusal is never held"
 	);
-	assert!(crate::rekeyed("https://places.googleapis.com/v1/places:searchText", "{}", &json!({})).is_err());
+	assert_eq!(crate::rekeyed("https://places.googleapis.com/v1/places:searchText", "{}", &json!({})).unwrap(), None, "no pack's");
 }
 
-/// Maps read live, by the browser: `GMAPS_SCAN_SEO_CHROMIUM` names a Chromium, the patchright driver set up
+/// Maps read live, by the browser: `GMAPS_SCAN_PACK_CHROMIUM` names a Chromium, the patchright driver set up
 /// as `browser_manipulation` needs it.
 #[tokio::test]
 #[ignore = "reads Maps live"]
 async fn the_browser_reads_maps_live() {
-	let dir = std::env::temp_dir().join(format!("gmaps_scan_seo_live_{}", std::process::id()));
-	let seo = crate::Seo::try_from(crate::Config {
-		maps_pack: Some(crate::Provider::Browser),
-		dataforseo: None,
-		browser: Some(crate::Browser {
-			chromium: std::env::var("GMAPS_SCAN_SEO_CHROMIUM").expect("a Chromium").into(),
-			profile: dir,
-			proxy: crate::Proxy::Direct,
-		}),
-	})
+	let dir = std::env::temp_dir().join(format!("gmaps_scan_pack_live_{}", std::process::id()));
+	let packs = crate::Packs::try_from(crate::Config::Browser(crate::Browser {
+		chromium: std::env::var("GMAPS_SCAN_PACK_CHROMIUM").expect("a Chromium").into(),
+		profile: dir,
+		proxy: crate::Proxy::Direct,
+	}))
 	.unwrap();
 	for (device, depth) in [(Device::Desktop, 40), (Device::Mobile, 20)] {
-		let ask = seo::Ask::MapsPack {
+		let at = PackAt {
 			term: "plombier".into(),
 			at: LYON,
 			zoom: 15,
@@ -169,7 +165,7 @@ async fn the_browser_reads_maps_live() {
 			language: "fr".into(),
 			depth,
 		};
-		let pack: Pack = serde_json::from_value(seo.answer(&ask).await.unwrap()).unwrap();
+		let pack = packs.answer(&at).await.unwrap();
 		conforms(&pack, LYON);
 		assert_eq!(pack.places.len(), usize::from(depth), "{device:?}");
 	}

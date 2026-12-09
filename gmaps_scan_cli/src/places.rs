@@ -1,5 +1,5 @@
 //! What buys what a study run in the GUI or a scan lacks, into the queries cache: Google Places at settings'
-//! `places_key`, and what Places does not give at settings' `seo`.
+//! `places_key`, and a Maps pack scan's packs at settings' `pack`.
 //!
 //! ```text
 //! run ─┬─ asks at its reach ─ what the study lacks next ─▶ POST places:searchText ─▶ the cache
@@ -27,7 +27,7 @@ pub struct Places {
 	/// `None`: the settings name none.
 	pub key: Option<String>,
 	/// `None`: the settings name none.
-	pub seo: Option<gmaps_scan_seo::Config>,
+	pub pack: Option<gmaps_scan_pack::Config>,
 	/// The queries cache.
 	pub cache: PathBuf,
 	/// Where a pull that asks everything again notes when it began, until one ends whole.
@@ -59,7 +59,8 @@ impl Places {
 				.header("x-goog-fieldmask", ask.mask())
 				.send(body),
 			Ask::Details { .. } => agent.get(&url).header("x-goog-api-key", key).header("x-goog-fieldmask", ask.mask()).call(),
-			Ask::Seo(_) => unreachable!("an SEO ask is answered by settings' `seo`"),
+			Ask::Pack(_) => unreachable!("a pack is answered by settings' `pack`"),
+			Ask::Keywords(_) => unreachable!("the CLI asks no keyword data"),
 		}
 		.wrap_err_with(|| what.clone())?;
 		let text = res.body_mut().read_to_string().wrap_err_with(|| format!("reading Places' answer to {what}"))?;
@@ -81,7 +82,7 @@ impl Places {
 		let since = Some(self.began(&id)?);
 		let cache = Cache::open(&self.cache)?;
 		let mut bought = HashSet::new();
-		let mut seo: Option<(tokio::runtime::Runtime, gmaps_scan_seo::Seo)> = None;
+		let mut packs: Option<(tokio::runtime::Runtime, gmaps_scan_pack::Packs)> = None;
 		//LOOP: a repeated ask errors, so it ends once the scan asks for nothing
 		loop {
 			let asks: Vec<Ask> = scan::asks(setup, &(self.works)()?.since(since))?.into_iter().map(|l| l.ask).collect();
@@ -104,16 +105,17 @@ impl Places {
 				// what was bought is answered, so asking it again would never end
 				ensure!(bought.insert((ask.url(), ask.body())), "the scan asked again for {} {} once it was bought", ask.url(), ask.body());
 				let answer = match ask {
-					Ask::Seo(a) => {
-						if seo.is_none() {
-							let config = self.seo.clone().ok_or_else(|| eyre!("a Maps pack is answered through settings' `seo`, which is unset"))?;
-							seo = Some((
+					Ask::Pack(at) => {
+						if packs.is_none() {
+							let config = self.pack.clone().ok_or_else(|| eyre!("a Maps pack is answered through settings' `pack`, which is unset"))?;
+							packs = Some((
 								tokio::runtime::Builder::new_current_thread().enable_all().build()?,
-								gmaps_scan_seo::Seo::try_from(config).wrap_err("settings' `seo`")?,
+								gmaps_scan_pack::Packs::try_from(config).wrap_err("settings' `pack`")?,
 							));
 						}
-						let (rt, seo) = seo.as_ref().expect("built above");
-						rt.block_on(seo.answer(a)).wrap_err("what the scan bought is kept, and a scan again buys the rest")?.to_string()
+						let (rt, packs) = packs.as_ref().expect("built above");
+						let pack = rt.block_on(packs.answer(at)).wrap_err("what the scan bought is kept, and a scan again buys the rest")?;
+						serde_json::to_string(&pack)?
 					}
 					_ => self.fetch(ask).wrap_err("what the scan bought is kept, and a scan again buys the rest")?,
 				};

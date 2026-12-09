@@ -1,5 +1,5 @@
-//! DataForSEO: its live Google Maps SERP for the Maps pack, its Google Ads tasks for keywords, one task a
-//! request, on the host's account. Every quirk of its answers is read here and nowhere else:
+//! DataForSEO's live Google Maps SERP, one task a request, on the host's account. Every quirk of its answers
+//! is read here and nowhere else:
 //!
 //! ```text
 //! the request refused (any status but 20000)               → Run
@@ -12,19 +12,16 @@ use std::time::Duration;
 
 use eyre::WrapErr;
 use gmaps_scan_core::{
-	LatLng,
+	pack::{Pack, PackAt},
 	scan::Place,
-	seo::{self, Keyword, Keywords, Pack},
 };
 use serde_json::{Value, json};
 
 use crate::Refused;
 
 const MAPS: &str = "/v3/serp/google/maps/live/advanced";
-const IDEAS: &str = "/v3/keywords_data/google_ads/keywords_for_keywords/live";
-const VOLUMES: &str = "/v3/keywords_data/google_ads/search_volume/live";
-/// Where every legacy request was asked.
-const API: &str = "https://api.dataforseo.com";
+/// Where a pack was once kept under DataForSEO's own request.
+const LEGACY: &str = "https://api.dataforseo.com/v3/serp/google/maps/live/advanced";
 
 pub(crate) struct Account {
 	http: reqwest::Client,
@@ -33,17 +30,9 @@ pub(crate) struct Account {
 	auth: String,
 }
 impl Account {
-	pub(crate) async fn pack(&self, ask: &seo::Ask) -> Result<Pack, Refused> {
-		let answer = self.asked(MAPS, maps_body(ask)).await?;
+	pub(crate) async fn pack(&self, at: &PackAt) -> Result<Pack, Refused> {
+		let answer = self.asked(MAPS, maps_body(at)).await?;
 		read(&answer)
-	}
-
-	pub(crate) async fn ideas(&self, k: &Keywords) -> Result<Vec<Keyword>, Refused> {
-		keywords(&self.asked(IDEAS, keywords_body(k)).await?)
-	}
-
-	pub(crate) async fn volumes(&self, k: &Keywords) -> Result<Vec<Keyword>, Refused> {
-		keywords(&self.asked(VOLUMES, keywords_body(k)).await?)
 	}
 
 	/// The answer to `body` at `path`, once the request and its one task were both answered.
@@ -115,18 +104,7 @@ fn said(v: &Value) -> String {
 	}
 }
 
-fn maps_body(ask: &seo::Ask) -> Value {
-	let seo::Ask::MapsPack {
-		term,
-		at,
-		zoom,
-		device,
-		language,
-		depth,
-	} = ask
-	else {
-		unreachable!("a pack is asked of a Maps pack ask")
-	};
+fn maps_body(PackAt { term, at, zoom, device, language, depth }: &PackAt) -> Value {
 	json!([{
 		"keyword": term,
 		"location_coordinate": format!("{},{},{zoom}z", at[0], at[1]),
@@ -134,10 +112,6 @@ fn maps_body(ask: &seo::Ask) -> Value {
 		"device": device,
 		"depth": depth,
 	}])
-}
-
-fn keywords_body(k: &Keywords) -> Value {
-	json!([{ "keywords": k.keywords, "location_coordinate": format!("{},{}", k.at.lat, k.at.lng), "language_code": k.language }])
 }
 
 /// A Maps SERP's organic places in its order: Places' id, else `cid:` and Google's CID where Maps gives
@@ -179,63 +153,33 @@ pub(crate) fn read(answer: &Value) -> Result<Pack, Refused> {
 	Ok(Pack { places })
 }
 
-/// Each keyword a Google Ads task gives, with its volume and competition.
-pub(crate) fn keywords(answer: &Value) -> Result<Vec<Keyword>, Refused> {
-	let task = task(answer)?;
-	let changed = |why: String| Refused::Run(format!("DataForSEO's keyword task no longer reads: {why}"));
-	match &task["result"] {
-		Value::Null => Ok(Vec::new()), // Google Ads knows none of them
-		Value::Array(items) => items
-			.iter()
-			.map(|i| {
-				Ok(Keyword {
-					keyword: i["keyword"].as_str().ok_or_else(|| changed(format!("an item names no keyword: {i}")))?.to_owned(),
-					volume: i["search_volume"].as_u64(),
-					competition: match &i["competition_index"] {
-						Value::Null => None,
-						c => Some(c.as_u64().and_then(|c| u8::try_from(c).ok()).ok_or_else(|| changed(format!("a competition of {c}")))?),
-					},
-				})
-			})
-			.collect(),
-		r => Err(changed(format!("its result is not a list: {r}"))),
-	}
-}
-
-pub(crate) fn rekeyed(url: &str, body: &str, answer: &Value) -> eyre::Result<(seo::Ask, Value)> {
-	let path = url.strip_prefix(API).ok_or_else(|| eyre::eyre!("{url} is no request this crate keyed answers by"))?;
-	let body: Value = serde_json::from_str(body).wrap_err_with(|| format!("{url}: its body is not JSON: {body}"))?;
-	let task = &body[0];
-	let text = |k: &str| task[k].as_str().ok_or_else(|| eyre::eyre!("{url}: no {k} in {body}"));
-	let refused = |e: Refused| eyre::eyre!("{url} {body}: a held refusal: {e}");
-	let coords = |s: &str| -> eyre::Result<Vec<f64>> { s.split(',').map(|c| c.parse::<f64>().wrap_err_with(|| format!("{url}: {s} is not a point"))).collect() };
-	match path {
-		MAPS => {
+pub(crate) fn rekeyed(url: &str, body: &str, answer: &Value) -> eyre::Result<Option<(PackAt, Value)>> {
+	let parsed: Value = serde_json::from_str(body).wrap_err_with(|| format!("{url}: its body is not JSON: {body}"))?;
+	match url {
+		// as a pack was kept while it was one of several asks
+		"seo:maps_pack" => {
+			let mut ask = parsed;
+			ask.as_object_mut().ok_or_else(|| eyre::eyre!("{url}: {body} is not an ask"))?.remove("seo");
+			Ok(Some((serde_json::from_value(ask).wrap_err_with(|| format!("{url}: {body} is not a pack's ask"))?, answer.clone())))
+		}
+		LEGACY => {
+			let task = &parsed[0];
+			let text = |k: &str| task[k].as_str().ok_or_else(|| eyre::eyre!("{url}: no {k} in {body}"));
 			let at = text("location_coordinate")?;
 			let (point, zoom) = at.rsplit_once(',').ok_or_else(|| eyre::eyre!("{url}: {at} is not a point at a zoom"))?;
-			let c = coords(point)?;
+			let c: Vec<f64> = point.split(',').map(|c| c.parse::<f64>().wrap_err_with(|| format!("{url}: {at} is not a point"))).collect::<eyre::Result<_>>()?;
 			eyre::ensure!(c.len() == 2, "{url}: {at} is not a point at a zoom");
-			let ask = seo::Ask::MapsPack {
+			let ask = PackAt {
 				term: text("keyword")?.to_owned(),
 				at: [c[0], c[1]],
 				zoom: zoom.strip_suffix('z').and_then(|z| z.parse().ok()).ok_or_else(|| eyre::eyre!("{url}: {at} has no zoom"))?,
 				device: serde_json::from_value(task["device"].clone()).wrap_err_with(|| format!("{url}: its device in {body}"))?,
 				language: text("language_code")?.to_owned(),
-				depth: task["depth"]
-					.as_u64()
-					.and_then(|d| u8::try_from(d).ok())
-					.ok_or_else(|| eyre::eyre!("{url}: no depth in {body}"))?,
+				depth: task["depth"].as_u64().and_then(|d| u8::try_from(d).ok()).ok_or_else(|| eyre::eyre!("{url}: no depth in {body}"))?,
 			};
-			Ok((ask, serde_json::to_value(read(answer).map_err(refused)?)?))
+			let pack = read(answer).map_err(|e| eyre::eyre!("{url} {body}: a held refusal: {e}"))?;
+			Ok(Some((ask, serde_json::to_value(pack)?)))
 		}
-		IDEAS | VOLUMES => {
-			let c = coords(text("location_coordinate")?)?;
-			eyre::ensure!(c.len() == 2, "{url}: {body} is not a point");
-			let words: Vec<String> = serde_json::from_value(task["keywords"].clone()).wrap_err_with(|| format!("{url}: its keywords in {body}"))?;
-			let k = Keywords::try_new(&words, LatLng { lat: c[0], lng: c[1] }, text("language_code")?).map_err(|e| eyre::eyre!("{url}: {}", e.0))?;
-			let answer = serde_json::to_value(keywords(answer).map_err(refused)?)?;
-			Ok((if path == IDEAS { seo::Ask::KeywordIdeas(k) } else { seo::Ask::KeywordVolumes(k) }, answer))
-		}
-		_ => eyre::bail!("{url} is no request this crate keyed answers by"),
+		_ => Ok(None),
 	}
 }

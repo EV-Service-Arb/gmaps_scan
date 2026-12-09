@@ -8,8 +8,9 @@ pub mod model;
 pub mod payload;
 pub mod proj;
 pub mod rank;
+pub mod keywords;
+pub mod pack;
 pub mod scan;
-pub mod seo;
 
 pub use definition::{
 	Additional, Area, Ask, Category, Column, Country, Cover, Definition, Demand, Excluded, Gcid, Invalid, Keyword, LatLng, Layer, MAX_DEPTH, MAX_PRECISION, Node, PLACE, Reach, SEARCH_TEXT,

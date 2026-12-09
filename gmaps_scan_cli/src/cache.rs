@@ -12,8 +12,8 @@ use gmaps_scan_core::{Ask, Node, PLACE, SEARCH_TEXT, grid::Bbox};
 use rusqlite::{Connection, OptionalExtension};
 
 /// `PRAGMA user_version` of the layout below; 0 is the one keyed by the body alone, every answer a search;
-/// 1 the one that held what Places does not give under its provider's request.
-const VERSION: i64 = 2;
+/// 1 the one that held a Maps pack under its provider's request, 2 under the ask it shared with keyword data.
+const VERSION: i64 = 3;
 
 pub struct Cache(Connection);
 impl Cache {
@@ -28,8 +28,8 @@ impl Cache {
 		let tx = db.transaction()?;
 		match (version, old) {
 			(VERSION, _) => {}
-			(0 | 1, old) => {
-				if version == 1 {
+			(0..=2, old) => {
+				if version > 0 {
 					rekey(&tx)?;
 				} else {
 					if old {
@@ -89,16 +89,18 @@ impl Cache {
 	}
 }
 
-/// Every answer to what Places does not give, held under its provider's request, kept under the ask it
-/// answers in its neutral form: whoever answers it next, it is the same answer.
+/// Every pack held under a request it was once keyed by, kept under the ask it answers in its neutral form:
+/// whoever answers it next, it is the same answer.
 fn rekey(tx: &rusqlite::Transaction<'_>) -> Result<()> {
 	let legacy: Vec<(String, String, String, i64)> = tx
 		.prepare("SELECT url, body, answer, fetched_us FROM answers WHERE url != ?1 AND url NOT LIKE ?2 || '%'")?
 		.query_map((SEARCH_TEXT, PLACE), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
 		.collect::<rusqlite::Result<_>>()?;
 	for (url, body, answer, us) in legacy {
-		let (ask, answer) = gmaps_scan_seo::rekeyed(&url, &body, &serde_json::from_str(&answer)?).wrap_err_with(|| format!("rekeying {url} {body}"))?;
-		let ask = Ask::Seo(ask);
+		let (at, answer) = gmaps_scan_pack::rekeyed(&url, &body, &serde_json::from_str(&answer)?)
+			.wrap_err_with(|| format!("rekeying {url} {body}"))?
+			.ok_or_else(|| eyre::eyre!("{url} {body} is neither a Places request nor a pack's"))?;
+		let ask = Ask::Pack(at);
 		tx.execute("DELETE FROM answers WHERE url = ?1 AND body = ?2", (&url, &body))?;
 		tx.execute(
 			"INSERT INTO answers (url, body, mask, answer, fetched_us) VALUES (?1, ?2, '', ?3, ?4)",

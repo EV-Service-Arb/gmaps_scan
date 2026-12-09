@@ -1,6 +1,6 @@
 [package]
-name = "gmaps_scan_seo"
-description = "What Google shows that Places does not — the Maps pack at a point, keywords' ideas and volumes — from whichever source its host attaches"
+name = "gmaps_scan_pack"
+description = "The Maps pack at a point — the places Google Maps lists for a term there — from whichever source its host attaches"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

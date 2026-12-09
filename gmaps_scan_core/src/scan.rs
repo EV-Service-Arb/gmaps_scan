@@ -239,7 +239,7 @@ pub enum Source {
 	/// correlates with the local pack a customer sees in Maps and is not it.
 	Places,
 	/// Maps' own listing centred on the point at `zoom` on `device`, ads left out
-	/// ([`crate::seo::Ask::MapsPack`]), of whoever the host attached.
+	/// ([`crate::pack::PackAt`]), of whoever the host attached.
 	MapsPack {
 		zoom: u8,
 		device: Device,

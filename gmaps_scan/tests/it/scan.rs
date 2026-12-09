@@ -6,7 +6,7 @@ use gmaps_scan::{Region, Work, scan, testing};
 use gmaps_scan_core::{
 	Area, Ask, Country, Sampling,
 	scan::{Answer, Device, Incomparable, MASK, Rank, Read, Setup, Shape, Source, Target, Verdict},
-	seo,
+	pack::{Pack, PackAt},
 };
 use serde_json::json;
 
@@ -233,7 +233,7 @@ fn a_maps_pack_scan_reads_the_pack_one_ask_per_cell() {
 	let p0 = s.points()[0].at;
 	assert_eq!(
 		first[0],
-		Ask::Seo(seo::Ask::MapsPack {
+		Ask::Pack(PackAt {
 			term: s.terms[0].clone(),
 			at: p0,
 			zoom: 15,
@@ -242,12 +242,12 @@ fn a_maps_pack_scan_reads_the_pack_one_ask_per_cell() {
 			depth: 20,
 		})
 	);
-	let pack = serde_json::to_value(seo::Pack {
+	let pack = serde_json::to_value(Pack {
 		places: vec![packed("cid:4242", "No place id"), packed("me", "Plomberie Moi"), packed("rival", "Rival")],
 	})
 	.unwrap();
 	for a in &first {
-		assert!(matches!(a, Ask::Seo(seo::Ask::MapsPack { .. })), "{a:?}");
+		assert!(matches!(a, Ask::Pack(_)), "{a:?}");
 		held.answer(a, pack.clone(), now);
 	}
 	assert_eq!(asks(&s, &work(&dir, &held, now)), [], "nothing lacking: the pack describes its places");

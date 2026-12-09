@@ -1,51 +1,34 @@
-//! What Google shows that Places does not: the Maps pack at a point, and keywords' ideas and monthly
-//! volumes. Who answers is the host's choice, made where it attaches `gmaps_scan_seo`, and never part of
-//! what is asked: an answer is keyed by its [`Ask`] and held in the forms here, whoever gave it.
+//! Keyword data: keywords Google Ads relates to some, and how often each is searched a month, where a
+//! point is. Who answers is the host's choice, made where it attaches `gmaps_scan_keywords`: an answer is
+//! keyed by its [`Ask`] and held as [`Keyword`]s, whoever gave it.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-	Invalid, LatLng,
-	definition::ensure,
-	scan::{Device, Place},
-};
+use crate::{Invalid, LatLng, definition::ensure};
 
-/// An SEO ask: everything its answer depends on, and nothing about who answers it.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize, strum::IntoStaticStr)]
-#[serde(tag = "seo", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 #[strum(serialize_all = "snake_case")]
-#[schemars(rename = "SeoAsk")]
+#[schemars(rename = "KeywordsAsk")]
 pub enum Ask {
-	/// The places Maps lists for `term` centred on `at`: a [`Pack`].
-	MapsPack {
-		term: String,
-		/// [lat, lon].
-		at: [f64; 2],
-		zoom: u8,
-		device: Device,
-		/// ISO 639-1, as the term is written.
-		language: String,
-		/// How far down the list is read.
-		depth: u8,
-	},
-	/// Keywords Google Ads relates to these, each with its volume: [`Keyword`]s.
-	KeywordIdeas(Keywords),
-	/// These keywords' volumes: [`Keyword`]s.
-	KeywordVolumes(Keywords),
+	/// Keywords related to these, each with its volume.
+	Ideas(Terms),
+	/// These keywords' volumes.
+	Volumes(Terms),
 }
 
 /// Keywords searched where `at` is, in `language`: trimmed, lowercased, sorted and each once, so the same
 /// question is the same ask.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Keywords {
+pub struct Terms {
 	pub keywords: Vec<String>,
 	/// Google Ads answers for the country it is in.
 	pub at: LatLng,
 	/// ISO 639-1.
 	pub language: String,
 }
-impl Keywords {
+impl Terms {
 	pub fn try_new(keywords: &[String], at: LatLng, language: &str) -> Result<Self, Invalid> {
 		at.check()?;
 		ensure(
@@ -62,14 +45,6 @@ impl Keywords {
 			language: language.to_owned(),
 		})
 	}
-}
-
-/// A Maps pack: the organic places, ads left out, in Maps' order, each as the listing describes it. Its
-/// ids are Places' where Maps gives one, else `cid:` and Google's CID.
-#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Pack {
-	pub places: Vec<Place>,
 }
 
 /// A keyword and how often it is searched a month; none where Google Ads gives none.

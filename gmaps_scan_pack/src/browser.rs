@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use browser_manipulation::{Launch, ProxySettings, Robot, Viewport};
 use futures_util::StreamExt;
 use gmaps_scan_core::{
+	pack::{Pack, PackAt},
 	scan::{Device, Place},
-	seo::{self, Pack},
 };
 use serde_json::Value;
 
@@ -46,18 +46,7 @@ pub(crate) struct Browser {
 	open: tokio::sync::Mutex<Open>,
 }
 impl Browser {
-	pub(crate) async fn pack(&self, ask: &seo::Ask) -> Result<Pack, Refused> {
-		let seo::Ask::MapsPack {
-			term,
-			at,
-			zoom,
-			device,
-			language,
-			depth,
-		} = ask
-		else {
-			unreachable!("a pack is asked of a Maps pack ask")
-		};
+	pub(crate) async fn pack(&self, PackAt { term, at, zoom, device, language, depth }: &PackAt) -> Result<Pack, Refused> {
 		let mut open = self.open.lock().await;
 		if let Some(last) = open.last {
 			let jitter = Duration::from_millis(u64::from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970").subsec_millis()) * 2);

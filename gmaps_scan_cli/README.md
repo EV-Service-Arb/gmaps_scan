@@ -2,10 +2,9 @@ The binary `gmaps_scan`: the GUI, a rank scan, refit and cross-validate the rank
 reconnoitre a country. Its [`Held`](gmaps_scan::Held) is the queries cache (settings'
 `queries_cache`, a sqlite file): every Places answer bought, as of when it was fetched. A study run in
 the GUI, or a scan run with `--buy`, is bought of Google Places (settings' `places_key`), a Maps pack
-scan's packs of whatever settings' `seo` attaches (`gmaps_scan_seo::Config`: `maps_pack` names DataForSEO
-or the browser, none assumed; `dataforseo` its account, `browser` a Chromium, a profile dir and a proxy
-or `direct`), into it; nothing else buys. A cache of the layout that kept packs under DataForSEO's
-request is rekeyed when it opens.
+scan's packs of whatever settings' `pack` attaches (`gmaps_scan_pack::Config`: `dataforseo` and its
+account, or `browser` and a Chromium, a profile dir and a proxy or `direct`; none assumed), into it;
+nothing else buys. A cache of a layout that kept packs under another key is rekeyed when it opens.
 
 ```sh
 gmaps_scan view     [-c <category>] --port <p> --site <dir> [-o] # the GUI; --spend-real-quota-i-am-human: a run asks nothing first, the panel pulls and refreshes

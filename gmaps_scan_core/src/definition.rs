@@ -75,43 +75,51 @@ pub enum Ask {
 	},
 	/// A place's details: a GET of [`PLACE`] and its id.
 	Details { id: String, mask: String },
-	/// What Places does not give, of whoever the host attached ([`crate::seo`]).
-	Seo(crate::seo::Ask),
+	/// The Maps pack at a point, of whoever the host attached.
+	Pack(crate::pack::PackAt),
+	/// Keyword data, of whoever the host attached.
+	Keywords(crate::keywords::Ask),
 }
 impl Ask {
 	pub fn url(&self) -> String {
 		match self {
 			Self::Search { .. } => SEARCH_TEXT.to_owned(),
 			Self::Details { id, .. } => format!("{PLACE}{id}"),
-			Self::Seo(a) => format!("seo:{}", <&str>::from(a)),
+			Self::Pack(_) => "pack".to_owned(),
+			Self::Keywords(_) => "keywords".to_owned(),
 		}
 	}
 
-	/// What is sent: a search's body; nothing for a GET; an SEO ask as itself.
+	/// What is sent: a search's body; nothing for a GET; a pack's or keywords' ask as itself.
 	pub fn body(&self) -> String {
 		match self {
 			Self::Search { body, .. } => body.clone(),
 			Self::Details { .. } => String::new(),
-			Self::Seo(a) => {
-				let mut v = serde_json::to_value(a).expect("an SEO ask serialises");
+			Self::Pack(_) | Self::Keywords(_) => {
+				let mut v = match self {
+					Self::Pack(a) => serde_json::to_value(a),
+					Self::Keywords(a) => serde_json::to_value(a),
+					_ => unreachable!("matched above"),
+				}
+				.expect("an ask serialises");
 				v.sort_all_objects(); // the key is this string, whatever order a consumer's serde_json keeps
 				v.to_string()
 			}
 		}
 	}
 
-	/// `X-Goog-FieldMask`; none for an SEO ask.
+	/// `X-Goog-FieldMask`; none for a pack's or keywords' ask.
 	pub fn mask(&self) -> &str {
 		match self {
 			Self::Search { mask, .. } | Self::Details { mask, .. } => mask,
-			Self::Seo(_) => "",
+			Self::Pack(_) | Self::Keywords(_) => "",
 		}
 	}
 
 	pub fn node(&self) -> Option<Node> {
 		match self {
 			Self::Search { node, .. } => *node,
-			Self::Details { .. } | Self::Seo(_) => None,
+			Self::Details { .. } | Self::Pack(_) | Self::Keywords(_) => None,
 		}
 	}
 }

@@ -14,7 +14,7 @@ use eyre::{Result, WrapErr, eyre};
 use gmaps_scan_core::{
 	Ask,
 	scan::{Answer, Cells, MASK, PAGE, Place, Read, Setup, Source},
-	seo,
+	pack::{Pack, PackAt},
 };
 
 use crate::{
@@ -115,7 +115,7 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>)> {
 /// The Maps pack `term` at `at` asks, when `setup` reads the Maps pack.
 fn pack(setup: &Setup, term: &str, at: [f64; 2]) -> Option<Ask> {
 	let Source::MapsPack { zoom, device, language } = &setup.source else { return None };
-	Some(Ask::Seo(seo::Ask::MapsPack {
+	Some(Ask::Pack(PackAt {
 		term: term.to_owned(),
 		at,
 		zoom: *zoom,
@@ -146,7 +146,7 @@ fn described(setup: &Setup, cells: &Cells, work: &Work) -> Result<Vec<Place>> {
 	Ok(out.into_iter().map(|(p, _)| p).collect())
 }
 
-fn listed(answer: serde_json::Value) -> Result<seo::Pack> {
+fn listed(answer: serde_json::Value) -> Result<Pack> {
 	serde_json::from_value(answer).wrap_err("a Maps pack held is not one")
 }
 

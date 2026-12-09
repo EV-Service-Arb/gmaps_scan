@@ -1,0 +1,22 @@
+[package]
+name = "gmaps_scan_keywords"
+description = "Keyword data — Google Ads' related keywords and monthly volumes at a point — from whichever source its host attaches"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+eyre.workspace = true
+gmaps_scan_core.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

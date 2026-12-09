@@ -1,7 +1,7 @@
 {
   inputs = {
     v_flakes.url = "github:valeratrades/v_flakes?ref=v1.6";
-    # the driver and the headless Chromium gmaps_scan_seo reads Maps through
+    # the driver and the headless Chromium gmaps_scan_pack reads Maps through
     browser_manipulation = {
       url = "github:valeratrades/browser_manipulation?ref=v0.4.6";
       inputs.v_flakes.follows = "v_flakes";
@@ -180,8 +180,8 @@
               PLAYWRIGHT_CLI_JS = "${browser_manipulation.packages.${system}.patchright}/package/cli.js";
               PLAYWRIGHT_NODE_EXE = "${nodejs}/bin/node";
               PLAYWRIGHT_SKIP_DRIVER_DOWNLOAD = "1";
-              # what `seo.browser.chromium` names, and the live test reads Maps with
-              GMAPS_SCAN_SEO_CHROMIUM = "${browser_manipulation.packages.${system}.headless-shell}/bin/chrome-headless-shell";
+              # what `pack.browser.chromium` names, and the live test reads Maps with
+              GMAPS_SCAN_PACK_CHROMIUM = "${browser_manipulation.packages.${system}.headless-shell}/bin/chrome-headless-shell";
             };
           };
       }
