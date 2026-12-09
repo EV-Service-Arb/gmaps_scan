@@ -44,12 +44,6 @@ impl Places {
 			.key
 			.as_deref()
 			.ok_or_else(|| eyre!("what is asked is bought of Google Places, and settings carry no `places_key`"))?;
-		#[cfg(debug_assertions)]
-		let url = match std::env::var("GOP_PLACES_STUB") {
-			Ok(origin) => ask.url().replace("https://places.googleapis.com", &origin),
-			Err(_) => ask.url(), // unset: Google itself
-		};
-		#[cfg(not(debug_assertions))]
 		let url = ask.url();
 		let what = format!("{url} {}", ask.body());
 		let agent: ureq::Agent = ureq::Agent::config_builder()

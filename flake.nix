@@ -110,44 +110,6 @@
             exec cargo run -p gmaps_scan_cli -- view --port ${toString SA_PORTS} --site target/site "$@"
           '';
         };
-        # The GUI in headless Chromium: the picker, one pairing loaded, the map painted. Served on the
-        # range's second port out of a site of its own, so a GUI already up is left alone.
-        smoke = pkgs.writeShellApplication {
-          name = "smoke";
-          runtimeInputs = with pkgs; [ rust git pkg-config openssl mold wasm-bindgen-cli tailwindcss_4 nodejs chromium curl ];
-          text = ''
-            cd "$(git rev-parse --show-toplevel)"
-            ${client "target/smoke"}
-            cargo build -p gmaps_scan_cli # a cold compile outlasts any wait for the port
-            port=${toString (SA_PORTS + 1)}
-            # a run is bought of the Places smoke.js plays, into a queries cache of its own
-            own=$(mktemp -d)
-            export SMOKE_PLACES_PORT=$((port + 2))
-            server=
-            trap 'kill $server 2>/dev/null || true; rm -rf "$own"' EXIT
-            smoked() {
-              page=$1
-              shift
-              rm -f "$own"/queries.db*
-              GOP_PLACES_STUB="http://127.0.0.1:$SMOKE_PLACES_PORT" target/debug/gmaps_scan \
-                --queries-cache "$own/queries.db" --places-key smoke \
-                view --port "$port" --site target/smoke "$@" &
-              server=$!
-              up=
-              for _ in $(seq 120); do
-                curl -sf -o /dev/null "http://127.0.0.1:$port/pkg/gmaps_scan_web.js" && { up=1; break; }
-                sleep 1
-              done
-              [ -n "$up" ] || { echo "server never came up" >&2; exit 1; }
-              node examples/smoke.js "http://localhost:$port/" "$page" # the Maps key's referrers name localhost
-              kill "$server"
-              wait "$server" || true # killed
-            }
-            smoked asked "$@"
-            smoked certain --spend-real-quota-i-am-human "$@"
-            node examples/smoke_open.js target/debug/gmaps_scan view --port "$((port + 1))" --site target/smoke "$@"
-          '';
-        };
         help = pkgs.writeShellApplication {
           name = "help";
           text = ''
@@ -161,8 +123,6 @@
                                             with which the panel pulls what is lacking and refreshes what is old.
                                             --open: in the default browser; closing it there ends the server,
                                             ^C closes it there
-            nix run .#smoke                 the GUI in headless Chromium: pick a pairing, see the map paint;
-                                            what --open ties together
             nix run .#misc <country> <tally>  which towns in a country to write a study about at all:
                                             pool | building | parcel per --per column, --floor to skip hamlets
             nix run .#help                  this
@@ -176,7 +136,6 @@
       {
         apps = {
           dev = { type = "app"; program = pkgs.lib.getExe dev; };
-          smoke = { type = "app"; program = pkgs.lib.getExe smoke; };
           misc = { type = "app"; program = pkgs.lib.getExe misc; };
           help = { type = "app"; program = pkgs.lib.getExe help; };
         };

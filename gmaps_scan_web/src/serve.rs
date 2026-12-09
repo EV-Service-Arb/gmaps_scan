@@ -477,4 +477,21 @@ mod tests {
 		let c = p.area(point(1000.04));
 		assert!(c.starts_with("clermont · 1 km @"), "{c}");
 	}
+
+	#[test]
+	fn only_this_page_spends() {
+		let ours = ["http://127.0.0.1:1".to_owned(), "http://localhost:1".to_owned()];
+		let from = |o: Option<&str>| {
+			let mut h = HeaderMap::new();
+			if let Some(o) = o {
+				h.insert(header::ORIGIN, o.parse().unwrap());
+			}
+			ours_only(&ours, &h).map_err(|(code, _)| code)
+		};
+		assert_eq!(from(Some("http://localhost:1")), Ok(()));
+		assert_eq!(from(Some("http://127.0.0.1:1")), Ok(()));
+		assert_eq!(from(Some("http://evil.example")), Err(StatusCode::FORBIDDEN));
+		assert_eq!(from(Some("http://localhost:2")), Err(StatusCode::FORBIDDEN));
+		assert_eq!(from(None), Err(StatusCode::FORBIDDEN));
+	}
 }
