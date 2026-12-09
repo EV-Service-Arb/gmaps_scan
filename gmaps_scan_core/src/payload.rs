@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::grid::Bbox;
+use crate::{MAX_PRECISION, Reach, grid::Bbox};
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 pub struct Payload {
@@ -150,15 +150,35 @@ impl Poi {
 	}
 }
 
-/// Where a study's searches are asked from: the nodes of its lattice that it reads.
+/// Where a study's searches are asked from: the tiles of its lattice, at every precision.
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 pub struct SamplingOut {
 	pub step_m: f64,
 	/// The `locationBias` radius a node is asked with: its tile's area, as a circle.
 	pub bias_m: f64,
-	pub nodes: Vec<NodeOut>,
-	/// One per node, of what the study asks from it; absent without a category.
-	pub held: Option<Vec<HeldOut>>,
+	/// Each level's tiles, from -[`MAX_PRECISION`] up; a ring's under 0 are none.
+	pub levels: Vec<Vec<NodeOut>>,
+}
+impl SamplingOut {
+	/// Level `p`'s tiles: 0's are the lattice's own, which the probe stands on and [`PoiOut::seen`] is by.
+	pub fn level(&self, p: i8) -> &[NodeOut] {
+		&self.levels[usize::try_from(p + MAX_PRECISION).expect("a level is within the precisions")]
+	}
+
+	/// The tiles at `reach`'s precision its cut keeps.
+	pub fn kept(&self, reach: Reach) -> Vec<&NodeOut> {
+		let at = self.level(reach.precision);
+		match at.iter().map(|n| n.demand).collect::<Option<Vec<f64>>>() {
+			Some(d) => at.iter().zip(reach.kept(&d)).filter(|(_, k)| *k).map(|(n, _)| n).collect(),
+			None => at.iter().collect(),
+		}
+	}
+
+	/// What a pull at `reach` starts from: the tiles of level min(p, 0) covering one it keeps.
+	pub fn roots(&self, reach: Reach) -> Vec<&NodeOut> {
+		let kept = self.kept(reach);
+		self.level(reach.precision.min(0)).iter().filter(|r| kept.iter().any(|k| r.tile.covers(&k.tile))).collect()
+	}
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -167,6 +187,11 @@ pub struct NodeOut {
 	pub at: [f64; 2],
 	/// The square the sweep restricts to.
 	pub tile: Bbox,
+	/// The category's demand over the cells whose centre is in it; absent without one.
+	pub demand: Option<f64>,
+	/// Of what a pull starting from it asks, what is held; absent without a category, and above level
+	/// 0, where no pull starts.
+	pub held: Option<HeldOut>,
 }
 
 /// Of the searches a study asks from one node — the sweep's first pages — what is

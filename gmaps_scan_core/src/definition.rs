@@ -14,8 +14,9 @@ pub const MAX_RADIUS_M: f64 = 50_000.;
 /// Of [`Reach::precision`], either way.
 pub const MAX_PRECISION: i8 = 2;
 
-/// How far a pull goes: how many places down each sweep listing is read, and its lattice's step
-/// × 2^-precision. A pull's, never a definition's: the same study is pulled at any reach.
+/// How far a pull goes: how many places down each sweep listing is read, its lattice's step
+/// × 2^-precision, and which tiles at that step it leaves out for their demand. A pull's, never a
+/// definition's: the same study is pulled at any reach.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reach {
@@ -27,14 +28,39 @@ pub struct Reach {
 	#[schemars(range(min = -2, max = 2))]
 	#[serde(default)]
 	pub precision: i8,
+	/// Percent: a tile whose demand is under this share of the mean of the others' is not asked. 0
+	/// asks every one, as does a category with no demand.
+	#[schemars(range(max = 100))]
+	pub cut: u8,
 }
 impl Reach {
 	pub fn check(&self) -> Result<(), Invalid> {
-		match depth(self.depth) && (-MAX_PRECISION..=MAX_PRECISION).contains(&self.precision) {
+		match depth(self.depth) && (-MAX_PRECISION..=MAX_PRECISION).contains(&self.precision) && self.cut <= 100 {
 			true => Ok(()),
 			false => Err(Invalid(format!(
-				"{self:?} is not a depth of {DEPTH_STEP} to {MAX_DEPTH} by {DEPTH_STEP} at a precision of ±{MAX_PRECISION}"
+				"{self:?} is not a depth of {DEPTH_STEP} to {MAX_DEPTH} by {DEPTH_STEP} at a precision of ±{MAX_PRECISION}, cutting at most 100 %"
 			))),
+		}
+	}
+
+	/// Of the tiles at the precision, each by its demand: those a pull asks. Dropping one raises the
+	/// others' mean, so the rest are read again until none is under the cut.
+	pub fn kept(&self, demand: &[f64]) -> Vec<bool> {
+		let share = f64::from(self.cut) / 100.;
+		let mut kept = vec![true; demand.len()];
+		loop {
+			let (n, sum) = kept.iter().zip(demand).filter(|(k, _)| **k).fold((0_usize, 0.), |(n, s), (_, d)| (n + 1, s + d));
+			if n < 2 {
+				return kept;
+			}
+			let under: Vec<usize> = (0..demand.len()).filter(|&i| kept[i] && demand[i] < share * (sum - demand[i]) / (n - 1) as f64).collect();
+			if under.is_empty() {
+				assert!(kept.contains(&true), "the most demanded tile is at least the others' mean");
+				return kept;
+			}
+			for i in under {
+				kept[i] = false;
+			}
 		}
 	}
 }

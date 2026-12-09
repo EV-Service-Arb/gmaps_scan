@@ -32,6 +32,9 @@ pub struct AppConfig {
 	/// A run's lattice step × 2^-precision, -2 to 2, until the GUI says otherwise.
 	#[serde(default)]
 	pub precision: i8,
+	/// Percent of the mean demand of the other tiles a run's tile is not asked under, until the GUI
+	/// says otherwise.
+	pub cut: u8,
 }
 
 #[derive(Clone, ConfigJsonSchema, Debug, MyConfigPrimitives)]

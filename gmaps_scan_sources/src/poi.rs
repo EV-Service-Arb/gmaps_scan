@@ -11,7 +11,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eyre::{Result, WrapErr, ensure};
-use gmaps_scan_core::{Around, Ask, Category, Country, Fields, HeldOut, Key, Kind as Described, Listed, Listee, Listing, Node, Place, Reach, Searches, Status, payload::Poi, trade_keyword};
+use gmaps_scan_core::{
+	Around, Ask, Category, Country, Fields, HeldOut, Key, Kind as Described, Listed, Listee, Listing, Node, Place, Reach, Searches, Status, grid::Bbox, payload::Poi, trade_keyword,
+};
 use indexmap::IndexMap;
 
 use crate::{
@@ -68,29 +70,31 @@ pub struct Inventory {
 	pub obs: Vec<Ranking>,
 	/// Listings this was answered with: what a pull asks again, if every tile fills as it did.
 	pub calls: usize,
-	/// Of each level-0 node's listings, those held over it.
+	/// Of each tile's listings, by its index in the [`Tiles`] this was read over, those answering it.
 	pub held: Vec<HeldOut>,
 	tiles: Tiles,
 	/// Per query, per tile.
 	swept: Vec<Vec<Branch>>,
 }
 impl Inventory {
-	/// What a pull at `reach` buys next: whether a quadrant is behind a listing is known only once it is
-	/// answered, so a pull asks again until none is lacking.
-	pub fn asks(&self, reach: Reach) -> Result<Vec<Ask>> {
+	/// What a pull at `reach` buys next of the tiles covering one of `kept`, the tiles at its precision
+	/// it asks: whether a quadrant is behind a listing is known only once it is answered, so a pull asks
+	/// again until none is lacking.
+	pub fn asks(&self, reach: Reach, kept: &[Bbox]) -> Result<Vec<Ask>> {
 		let mut out = Vec::new();
-		for (q, i) in self.roots(reach)? {
-			q.walk(i, &mut |b, level| b.asks(level, reach, &mut out));
+		for (q, i) in self.roots(reach, kept)? {
+			q.walk(i, &mut |b, level| b.asks(level, reach, kept, &mut out));
 		}
 		Ok(out)
 	}
 
-	/// What a pull at `reach` costs: what this round asks, what is expected, and the most it can.
-	pub fn quote(&self, reach: Reach) -> Result<Searches> {
-		let roots = self.roots(reach)?;
+	/// What a pull at `reach` costs, as [`Self::asks`] it: what this round asks, what is expected, and
+	/// the most it can.
+	pub fn quote(&self, reach: Reach, kept: &[Bbox]) -> Result<Searches> {
+		let roots = self.roots(reach, kept)?;
 		let mut at_most = 0;
 		for &(q, i) in &roots {
-			q.walk(i, &mut |b, level| at_most += b.most(level, reach));
+			q.walk(i, &mut |b, level| at_most += b.most(level, reach, kept));
 		}
 		// each root's: what this pull pays, and what asking it whole does; none when nothing of it was ever answered
 		let costs: Vec<Option<(f64, f64)>> = roots
@@ -98,7 +102,7 @@ impl Inventory {
 			.map(|&(q, i)| {
 				let mut cost = Some((0., 0.));
 				q.walk(i, &mut |b, level| {
-					cost = match (cost, b.cost(level, reach, true), b.cost(level, reach, false)) {
+					cost = match (cost, b.cost(level, reach, kept, true), b.cost(level, reach, kept, false)) {
 						(Some((n, f)), Some(dn), Some(df)) => Some((n + dn, f + df)),
 						_ => None,
 					};
@@ -115,15 +119,15 @@ impl Inventory {
 			(n, false) => Some(paid + n as f64 * full.iter().sum::<f64>() / full.len() as f64),
 		};
 		Ok(Searches {
-			first: self.asks(reach)?.len(),
+			first: self.asks(reach, kept)?.len(),
 			expected,
 			at_most,
 		})
 	}
 
-	/// Each query's tiles a pull at `reach` starts from: those at its level that no ended listing over
-	/// them answers.
-	fn roots(&self, reach: Reach) -> Result<Vec<(Swept<'_>, usize)>> {
+	/// Each query's tiles a pull at `reach` starts from: those at its level covering one of `kept` that
+	/// no ended listing over them answers.
+	fn roots(&self, reach: Reach, kept: &[Bbox]) -> Result<Vec<(Swept<'_>, usize)>> {
 		reach.check()?;
 		let level = reach.precision.min(0);
 		ensure!(
@@ -135,7 +139,11 @@ impl Inventory {
 			.swept
 			.iter()
 			.map(|branches| Swept { tiles: &self.tiles.tiles, branches })
-			.flat_map(|q| (0..q.tiles.len()).filter(move |&i| q.tiles[i].level == level && !q.over(i)).map(move |i| (q, i)))
+			.flat_map(|q| {
+				(0..q.tiles.len())
+					.filter(move |&i| q.tiles[i].level == level && wanted(&q.tiles[i].node, kept) && !q.over(i))
+					.map(move |i| (q, i))
+			})
 			.collect())
 	}
 }
@@ -243,21 +251,11 @@ pub fn cached(category: &Category, tiles: Tiles, work: &Work) -> Result<Inventor
 		obs.len(),
 		out.len()
 	);
-	let held = (0..tiles.tiles.iter().take_while(|t| t.level == 0).count())
+	let held = (0..tiles.tiles.len())
 		.map(|i| {
 			let mut h = Held::default();
 			for branches in &swept {
-				// the first held of the tile and each over it
-				let mut at = Some(i);
-				let mut fetched = None;
-				while let Some(t) = at {
-					if let Some(r) = branches[t].held.as_ref().filter(|r| r.fresh) {
-						fetched = Some(r.at);
-						break;
-					}
-					at = tiles.tiles[t].up;
-				}
-				h.of(fetched);
+				h.of(Swept { tiles: &tiles.tiles, branches }.fetched(i));
 			}
 			h.out(queries.len())
 		})
@@ -299,6 +297,27 @@ impl Swept<'_> {
 		match t.level < 0 && self.branches[i].fresh().is_none() && t.kids.iter().all(|&k| self.whole(k)) {
 			true => t.kids.iter().for_each(|&k| self.walk(k, f)),
 			false => f(&self.branches[i], t.level),
+		}
+	}
+
+	/// When what answers tile `i` was fetched: the first held of it and each over it, or else every one
+	/// under it, the oldest of them.
+	fn fetched(&self, i: usize) -> Option<SystemTime> {
+		let mut at = Some(i);
+		while let Some(t) = at {
+			if let Some(r) = self.branches[t].fresh() {
+				return Some(r.at);
+			}
+			at = self.tiles[t].up;
+		}
+		self.under(i)
+	}
+
+	fn under(&self, i: usize) -> Option<SystemTime> {
+		match (self.branches[i].fresh(), self.tiles[i].kids.as_slice()) {
+			(Some(r), _) => Some(r.at),
+			(None, []) => None,
+			(None, kids) => kids.iter().map(|&k| self.under(k)).collect::<Option<Vec<_>>>()?.into_iter().min(),
 		}
 	}
 
@@ -370,7 +389,7 @@ impl Branch {
 		refines
 	}
 
-	fn asks(&self, level: i8, reach: Reach, out: &mut Vec<Ask>) {
+	fn asks(&self, level: i8, reach: Reach, kept: &[Bbox], out: &mut Vec<Ask>) {
 		if self.ended() {
 			return;
 		}
@@ -378,27 +397,27 @@ impl Branch {
 			return out.push(self.ask(reach));
 		}
 		if self.refines(level, reach) {
-			self.kids.iter().for_each(|b| b.asks(level + 1, reach, out));
+			self.kids.iter().filter(|b| wanted(&b.node, kept)).for_each(|b| b.asks(level + 1, reach, kept, out));
 		}
 	}
 
 	/// Every listing a pull at `reach` may buy of it, each quadrant cut short to the precision.
-	fn most(&self, level: i8, reach: Reach) -> usize {
+	fn most(&self, level: i8, reach: Reach, kept: &[Bbox]) -> usize {
 		if self.ended() {
 			return 0;
 		}
 		let here = usize::from(!self.whole(reach));
 		let below = match (level < reach.precision, self.fresh()) {
 			(false, _) => 0,
-			(true, None) if self.kids.is_empty() => 4 * unheld(level + 1, reach),
-			(true, _) => self.kids.iter().map(|b| b.most(level + 1, reach)).sum(),
+			(true, None) if self.kids.is_empty() => quadrants(&self.node).iter().filter(|q| wanted(q, kept)).map(|q| unheld(q, level + 1, reach, kept)).sum(),
+			(true, _) => self.kids.iter().filter(|b| wanted(&b.node, kept)).map(|b| b.most(level + 1, reach, kept)).sum(),
 		};
 		here + below
 	}
 
 	/// What a pull at `reach` pays for it if each listing is answered as it was: of what is held `since`
 	/// only what is not, or else all of it. None when it was never answered.
-	fn cost(&self, level: i8, reach: Reach, since: bool) -> Option<f64> {
+	fn cost(&self, level: i8, reach: Reach, kept: &[Bbox], since: bool) -> Option<f64> {
 		let r = self.held.as_ref()?;
 		if since && self.ended() {
 			return Some(0.);
@@ -408,7 +427,11 @@ impl Branch {
 			false => 0.,
 			true => {
 				assert_eq!(self.kids.len(), 4, "a listing cut short is read beneath");
-				self.kids.iter().map(|b| b.cost(level + 1, reach, since).unwrap_or(1.)).sum()
+				self.kids
+					.iter()
+					.filter(|b| wanted(&b.node, kept))
+					.map(|b| b.cost(level + 1, reach, kept, since).unwrap_or(1.))
+					.sum()
 			}
 		};
 		Some(here + below)
@@ -416,11 +439,16 @@ impl Branch {
 }
 
 /// Every listing a pull at `reach` may buy of a tile at `level` nothing is held of.
-fn unheld(level: i8, reach: Reach) -> usize {
+fn unheld(node: &Node, level: i8, reach: Reach, kept: &[Bbox]) -> usize {
 	1 + match level < reach.precision {
-		true => 4 * unheld(level + 1, reach),
+		true => quadrants(node).iter().filter(|q| wanted(q, kept)).map(|q| unheld(q, level + 1, reach, kept)).sum(),
 		false => 0,
 	}
+}
+
+/// Whether `node`'s tile covers one a pull asks.
+fn wanted(node: &Node, kept: &[Bbox]) -> bool {
+	kept.iter().any(|k| node.tile.covers(k))
 }
 
 /// Of one node's asks, how many are held and the oldest fetch among them.

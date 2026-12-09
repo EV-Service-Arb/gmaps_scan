@@ -21,6 +21,11 @@ impl Bbox {
 		(self.lat[0]..=self.lat[1]).contains(&at[0]) && (self.lon[0]..=self.lon[1]).contains(&at[1])
 	}
 
+	/// Whether `other` is inside, edges included.
+	pub fn covers(&self, other: &Bbox) -> bool {
+		self.lat[0] <= other.lat[0] && other.lat[1] <= self.lat[1] && self.lon[0] <= other.lon[0] && other.lon[1] <= self.lon[1]
+	}
+
 	/// The axis-aligned rectangle on `proj`'s plane that contains this lat/lon box. Its meridians are
 	/// not vertical, so all four corners are projected, not two.
 	pub fn to_plane(&self, proj: &Reproject) -> Result<[f64; 4]> {

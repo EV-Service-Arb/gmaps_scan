@@ -269,10 +269,10 @@ impl Model {
 				let unmet = t.demand.as_ref().map(|d| d.values.iter().zip(&t.pressure).map(|(d, p)| d / (1. + p)).collect());
 				let (mut nx, mut ny) = (Vec::new(), Vec::new());
 				let probed = match t.pois.iter().any(|p| !p.seen.is_empty()) {
-					true => payload.sampling.nodes.len(),
+					true => payload.sampling.level(0).len(),
 					false => 0,
 				};
-				for node in &payload.sampling.nodes[..probed] {
+				for node in &payload.sampling.level(0)[..probed] {
 					let (x, y) = local(node.at[0], node.at[1]);
 					nx.push(x);
 					ny.push(y);

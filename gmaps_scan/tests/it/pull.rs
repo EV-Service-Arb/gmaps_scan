@@ -7,7 +7,7 @@ use gmaps_scan_core::{Area, Ask, Country, Definition, Model, Payload, Reach, Sam
 
 use crate::{Answers, Dir, described, listed, plumber, tile};
 
-const WHOLE: Reach = Reach { depth: 60, precision: 0 };
+const WHOLE: Reach = Reach { depth: 60, precision: 0, cut: 0 };
 
 struct Pull {
 	dir: Dir,
@@ -135,7 +135,13 @@ fn a_filing_moves_what_excluded_drops_and_keeps_nothing() {
 fn a_whole_pull_asks_what_was_always_asked() {
 	let p = Pull::new("pull_always");
 	let keys: Vec<String> = p.asks(None, WHOLE).into_iter().map(|a| a.key().to_string()).collect();
-	assert_eq!(keys, p.asks(None, Reach { depth: 20, precision: 1 }).into_iter().map(|a| a.key().to_string()).collect::<Vec<_>>());
+	assert_eq!(
+		keys,
+		p.asks(None, Reach { depth: 20, precision: 1, cut: 0 })
+			.into_iter()
+			.map(|a| a.key().to_string())
+			.collect::<Vec<_>>()
+	);
 	insta::assert_snapshot!(keys.join("\n"), @r#"
 	{"around":{"tile":{"lat":[45.7710169,45.7746101],"lon":[3.0622717,3.0674239]}},"kind":"listing","language":"fr","term":"Plombier"}
 	{"around":{"tile":{"lat":[45.7710169,45.7746101],"lon":[3.0674239,3.0725761]}},"kind":"listing","language":"fr","term":"Plombier"}
@@ -180,7 +186,7 @@ fn an_answer_fetched_before_since_is_lacking() {
 #[test]
 fn depth_is_how_far_a_listing_reads() {
 	let p = Pull::new("pull_depth");
-	let (shallow, now) = (Reach { depth: 20, precision: 0 }, SystemTime::now());
+	let (shallow, now) = (Reach { depth: 20, precision: 0, cut: 0 }, SystemTime::now());
 	let first = p.asks(None, shallow);
 	assert_eq!(
 		first.iter().map(Ask::key).collect::<Vec<_>>(),
@@ -200,12 +206,45 @@ fn depth_is_how_far_a_listing_reads() {
 	assert!(p.asks(None, WHOLE).is_empty(), "each listing read to its end");
 }
 
+/// A tile holding under the cut's share of the mean demand of the others asked with it is not asked,
+/// and dropping one raises that mean, so the rest are read again until none is under it.
+#[test]
+fn a_pull_asks_no_tile_its_cut_leaves_out() {
+	let p = Pull::new("pull_cut");
+	let every = p.asks(None, WHOLE);
+	let built = p.build();
+	let demand = |a: &Ask| {
+		let t = tile(a);
+		built
+			.sampling
+			.level(0)
+			.iter()
+			.find(|n| n.tile == t)
+			.expect("asked of a tile of the lattice")
+			.demand
+			.expect("the plumber's demand is the head count")
+	};
+	let cut = Reach { cut: 50, ..WHOLE };
+	let kept = p.asks(None, cut);
+	assert!(!kept.is_empty() && kept.len() < every.len(), "{} of {} tiles kept", kept.len(), every.len());
+	let (n, sum) = (kept.len() as f64, kept.iter().map(demand).sum::<f64>());
+	for a in &kept {
+		assert!(demand(a) >= 0.5 * (sum - demand(a)) / (n - 1.), "{:?} is under half the others' mean", tile(a));
+	}
+	for a in every.iter().filter(|a| !kept.iter().any(|k| k.key() == a.key())) {
+		assert!(demand(a) < 0.5 * sum / n, "{:?} holds {} and was cut", tile(a), demand(a));
+	}
+	assert_eq!(p.quote(None, cut).first, kept.len(), "a quote is of what the cut leaves");
+	let coarse = |cut| p.asks(None, Reach { cut, precision: -1, ..WHOLE }).len();
+	assert!(coarse(50) < coarse(0), "a coarser pull cuts its own tiles");
+}
+
 /// Precision 1 refines only the tiles a search was cut short in, into their quadrants: a tile whose
 /// search ended answers its quadrants itself.
 #[test]
 fn precision_refines_only_what_was_cut_short() {
 	let p = Pull::new("pull_precision");
-	let (fine, now) = (Reach { depth: 20, precision: 1 }, SystemTime::now());
+	let (fine, now) = (Reach { depth: 20, precision: 1, cut: 0 }, SystemTime::now());
 	let first = p.asks(None, fine);
 	assert_eq!(
 		first.iter().map(Ask::key).collect::<Vec<_>>(),
@@ -228,7 +267,7 @@ fn precision_refines_only_what_was_cut_short() {
 		p.held.answer(q, page(&format!("deep{i}"), 1, 20, false), now);
 	}
 	assert!(p.asks(None, fine).is_empty(), "every quadrant's listing ended");
-	assert!(p.asks(None, Reach { depth: 20, precision: 2 }).is_empty(), "an ended tile answers its own quadrants");
+	assert!(p.asks(None, Reach { depth: 20, precision: 2, cut: 0 }).is_empty(), "an ended tile answers its own quadrants");
 	let built = p.build();
 	assert!(built.notice.is_none(), "{:?}", built.notice);
 	let pois = built.trade.expect("competitors were found").pois;
@@ -240,7 +279,7 @@ fn precision_refines_only_what_was_cut_short() {
 #[test]
 fn a_coarser_pull_answers_the_lattice_under_it() {
 	let p = Pull::new("pull_coarse");
-	let (coarse, now) = (Reach { depth: 20, precision: -1 }, SystemTime::now());
+	let (coarse, now) = (Reach { depth: 20, precision: -1, cut: 0 }, SystemTime::now());
 	let (roots, level0) = (p.asks(None, coarse), p.asks(None, WHOLE));
 	assert!(roots.len() < level0.len(), "{} coarse tiles over {} of the lattice", roots.len(), level0.len());
 	for a in &level0 {
@@ -272,7 +311,7 @@ fn a_quote_is_what_is_certain_up_to_the_most_it_can_cost() {
 		},
 		"nothing held"
 	);
-	assert_eq!(p.quote(None, Reach { depth: 40, precision: 1 }).at_most, n * (1 + 4), "a tile and its quadrants");
+	assert_eq!(p.quote(None, Reach { depth: 40, precision: 1, cut: 0 }).at_most, n * (1 + 4), "a tile and its quadrants");
 
 	let half = n.div_euclid(2);
 	for a in &first[..half] {
@@ -299,7 +338,7 @@ fn a_quote_is_what_is_certain_up_to_the_most_it_can_cost() {
 	assert_eq!(again.first, n, "a re-ask asks every listing again");
 	assert_eq!(again.expected, Some(n as f64), "and is expected to cost what it was answered with");
 	assert_eq!(again.at_most, n);
-	let finer = p.quote(Some(SystemTime::now()), Reach { depth: 60, precision: 1 });
+	let finer = p.quote(Some(SystemTime::now()), Reach { depth: 60, precision: 1, cut: 0 });
 	assert_eq!(finer.expected, Some((n + 4) as f64), "the one cut short is expected to be refined into its quadrants");
 	assert_eq!(p.build().trade.expect("competitors were found").searches, n);
 }

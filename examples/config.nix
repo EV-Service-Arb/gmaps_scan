@@ -11,6 +11,7 @@ in
     ordering = "1y";
   };
   depth = 60;
+  cut = 15; # percent of the other tiles' mean demand a run's tile is not asked under
   # who may answer a run's listings and places, the run naming one
   listing = {
     places.origin = "https://places.googleapis.com";

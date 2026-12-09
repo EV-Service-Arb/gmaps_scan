@@ -175,14 +175,14 @@ impl Buyer for Buys {
 				return Ok(());
 			}
 			told(Told::Round {
-				nodes: asks.iter().map(|a| a.node().expect("a study's listing is asked from a node").at).collect(),
+				tiles: asks.iter().map(|a| a.node().expect("a study's listing is asked from a node").tile).collect(),
 			});
 			for ask in &asks {
 				// what was bought is answered, so asking it again would never end
 				ensure!(bought.insert(ask.key().to_string()), "placement asked again for {} once it was bought", ask.key());
 				self.buy(&cache, ask, Some(via), began)?;
 				told(Told::Answered {
-					node: ask.node().expect("a study's listing is asked from a node").at,
+					tile: ask.node().expect("a study's listing is asked from a node").tile,
 				});
 			}
 		}
@@ -306,11 +306,11 @@ mod tests {
 			}),
 		};
 		let order = |via| Order {
-			reach: Reach { depth: 60, precision: 0 },
+			reach: Reach { depth: 60, precision: 0, cut: 0 },
 			again: Again::Nothing,
 			via,
 		};
-		let quote = buys.quote(&def, Reach { depth: 100, precision: 0 }).unwrap();
+		let quote = buys.quote(&def, Reach { depth: 100, precision: 0, cut: 0 }).unwrap();
 		let priced: Vec<(Via, bool)> = quote.vias.iter().map(|p| (p.via, p.units.is_ok())).collect();
 		assert_eq!(priced, [(Via::Places, false), (Via::DataForSeo, true)], "Places reads no further than 60");
 

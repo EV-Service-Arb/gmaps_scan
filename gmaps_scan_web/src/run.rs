@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use ev_lib::uikit_leptos::{AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle};
-use gmaps_scan_core::{DEPTH_STEP, MAX_DEPTH, MAX_PRECISION, Reach, Searches, Via};
+use gmaps_scan_core::{DEPTH_STEP, MAX_DEPTH, MAX_PRECISION, Reach, Searches, Via, grid::Bbox};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -64,14 +64,15 @@ pub enum Outcome {
 	Refused(String),
 }
 
-/// What a buyer tells of a pull under way, each listing by the node it is asked from (`Ask::node`).
+/// What a buyer tells of a pull under way, each listing by the tile of the node it is asked from
+/// (`Ask::node`).
 #[cfg(feature = "ssr")]
 #[derive(Debug)]
 pub enum Told {
 	/// A round of what the study lacks.
-	Round { nodes: Vec<[f64; 2]> },
+	Round { tiles: Vec<Bbox> },
 	/// One listing of it answered.
-	Answered { node: [f64; 2] },
+	Answered { tile: Bbox },
 }
 
 /// Which of the answers held of a study a run asks again.
@@ -247,7 +248,8 @@ pub fn Confirm(state: State, at: (Option<String>, String), quote: Quote) -> impl
 	}
 }
 
-/// How far a run reaches: places per listing, and the lattice's step; and who answers it.
+/// How far a run reaches: places per listing, the lattice's step and the demand it cuts below; and
+/// who answers it. Fixed while a run is under way, whose lattice is drawn.
 #[component]
 pub fn Reaching(state: State) -> impl IntoView {
 	let reach = move || state.reach.get().expect("set at boot, before any study is open");
@@ -282,10 +284,13 @@ pub fn Reaching(state: State) -> impl IntoView {
 			</label>
 			<label title="places down each listing: each is billed by its depth, whatever it holds; past what a tile lists, a finer step finds more">
 				"depth"
-				<select on:change=move |ev| {
-					let v = event_target_value(&ev);
-					set(&|r| r.depth = v.parse().expect("an option's value is its number"));
-				}>
+				<select
+					prop:disabled=move || state.running.get()
+					on:change=move |ev| {
+						let v = event_target_value(&ev);
+						set(&|r| r.depth = v.parse().expect("an option's value is its number"));
+					}
+				>
 					{(DEPTH_STEP..=MAX_DEPTH)
 						.step_by(usize::from(DEPTH_STEP))
 						.map(|d| {
@@ -300,10 +305,13 @@ pub fn Reaching(state: State) -> impl IntoView {
 			</label>
 			<label title="the lattice's step, halved or doubled: finer asks again only where a search was cut short">
 				"step"
-				<select on:change=move |ev| {
-					let v = event_target_value(&ev).parse().expect("an option's value is its number");
-					set(&|r| r.precision = v);
-				}>
+				<select
+					prop:disabled=move || state.running.get()
+					on:change=move |ev| {
+						let v = event_target_value(&ev).parse().expect("an option's value is its number");
+						set(&|r| r.precision = v);
+					}
+				>
 					{(-MAX_PRECISION..=MAX_PRECISION)
 						.rev()
 						.map(|p| {
@@ -319,6 +327,35 @@ pub fn Reaching(state: State) -> impl IntoView {
 							}
 						})
 						.collect_view()}
+				</select>
+			</label>
+			<label title="a tile holding under this share of the mean demand of the others is not asked, and the rest are read again until none is">
+				"cut"
+				<select
+					prop:disabled=move || state.running.get()
+					on:change=move |ev| {
+						let v = event_target_value(&ev).parse().expect("an option's value is its number");
+						set(&|r| r.cut = v);
+					}
+				>
+					{move || {
+						let at = reach().cut;
+						let mut stops: Vec<u8> = (0..=50).step_by(5).collect();
+						if !stops.contains(&at) {
+							stops.push(at);
+							stops.sort_unstable();
+						}
+						stops
+							.into_iter()
+							.map(|c| {
+								view! {
+									<option value=c prop:selected=move || reach().cut == c>
+										{format!("{c} %")}
+									</option>
+								}
+							})
+							.collect_view()
+					}}
 				</select>
 			</label>
 		</div>
@@ -362,7 +399,20 @@ pub fn Pull(state: State) -> impl IntoView {
 	move || {
 		let held = state.summary.get()?.trade.is_some();
 		crate::map::at(state)?.0?; // the grid alone is nobody's to buy
-		let lacking = state.model.with_value(|m| m.as_ref()?.payload.notice.as_ref()?.missing);
+		// of the tiles a pull at the reach starts from: its cut leaves some of the study's out
+		let lacking = state.model.with_value(|m| {
+			let p = &m.as_ref()?.payload;
+			p.notice.as_ref()?.missing?;
+			let reach = state.reach.get().expect("set at boot, before any study is open");
+			let n: usize = p
+				.sampling
+				.roots(reach)
+				.iter()
+				.map(|r| r.held.as_ref().expect("a study lacking searches has a category"))
+				.map(|h| h.asks - h.held)
+				.sum();
+			(n > 0).then_some(n)
+		});
 		let busy = move |button| state.running.get() && pressed.get().unwrap_or(if lacking.is_some() { "pull" } else { "refresh" }) == button;
 		Some(view! {
 			<div id="pull">
@@ -500,36 +550,30 @@ fn priced(p: &Priced) -> String {
 /// A pull so far.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Progress {
-	/// Each node asked from, and of its searches how many are asked and how many answered.
-	pub nodes: Vec<([f64; 2], u32, u32)>,
+	/// Each tile asked of, and of its searches how many are asked and how many answered.
+	pub tiles: Vec<(Bbox, u32, u32)>,
 }
 impl Progress {
 	#[cfg(feature = "ssr")]
 	pub(crate) fn hear(&mut self, told: Told) {
 		match told {
-			Told::Round { nodes } =>
-				for at in nodes {
-					match self.nodes.iter_mut().find(|n| n.0 == at) {
+			Told::Round { tiles } =>
+				for at in tiles {
+					match self.tiles.iter_mut().find(|n| n.0 == at) {
 						Some(n) => n.1 += 1,
-						None => self.nodes.push((at, 1, 0)),
+						None => self.tiles.push((at, 1, 0)),
 					}
 				},
-			Told::Answered { node } => {
-				let n = self.nodes.iter_mut().find(|n| n.0 == node).expect("a search answered is of a round told");
+			Told::Answered { tile } => {
+				let n = self.tiles.iter_mut().find(|n| n.0 == tile).expect("a search answered is of a round told");
 				n.2 += 1;
-				assert!(n.2 <= n.1, "{node:?} answered more searches than it was asked");
+				assert!(n.2 <= n.1, "{tile:?} answered more searches than it was asked");
 			}
 		}
 	}
 
-	/// Of the node at `at`: answered, asked.
-	#[cfg(feature = "hydrate")]
-	pub(crate) fn of(&self, at: [f64; 2]) -> [u32; 2] {
-		self.nodes.iter().find(|n| n.0 == at).map_or([0, 0], |n| [n.2, n.1])
-	}
-
 	/// Searches answered, asked.
 	fn sum(&self) -> (u32, u32) {
-		self.nodes.iter().fold((0, 0), |(d, a), n| (d + n.2, a + n.1))
+		self.tiles.iter().fold((0, 0), |(d, a), n| (d + n.2, a + n.1))
 	}
 }

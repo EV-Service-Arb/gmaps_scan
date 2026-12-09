@@ -153,8 +153,10 @@ are in its answer, not its key: a held listing serves every ask it covers — re
 described where a description is asked — and one asked again replaces it.
 
 A pull is its host's, at a `Reach` it chooses and no definition carries: a depth, the places each sweep
-listing is read to (20 to 100 by 20; whoever answers refuses one it cannot read when quoted), and a
-precision p, its lattice's step × 2^-p (none: 0). The tiles of level p nest in level 0's, which is the
+listing is read to (20 to 100 by 20; whoever answers refuses one it cannot read when quoted), a
+precision p, its lattice's step × 2^-p (none: 0), and a cut: a tile of level p whose demand is under
+that share of the mean of the others' is not asked, and the rest are read again until none is. The
+demand is the category's, so one without it cuts nothing; a build reads what is held whatever was cut. The tiles of level p nest in level 0's, which is the
 lattice above, bit for bit:
 
 ```
@@ -191,10 +193,11 @@ refusal of its own, which a host with other keys sits out. What that costs:
 
 A study run in the CLI's GUI is the CLI's pull of its whole `Definition`, of the Via picked among
 settings' `listing` (Google Places, where it is one, until another is; on settings' `places_keys`), at the reach the GUI picks, settings'
-`depth` and `precision` until it does (precision none: the lattice's own step). It buys what the cache
+`depth`, `precision` and `cut` until it does (precision none: the lattice's own step), drawing the lattice at it
+out of the payload's tiles of every level and their demand. It buys what the cache
 lacks, and asks again of what it holds: everything, what is older than the GUI says, or nothing. It
-tells each round and each listing of it answered as it goes, by the node (`Ask::node`) it is asked from,
-so the GUI shows a pull node by node while it runs. A refusal's sentence is the map's notice.
+tells each round and each listing of it answered as it goes, by the tile of the node (`Ask::node`) it is asked
+from, so the GUI shows a pull tile by tile while it runs. A refusal's sentence is the map's notice.
 
 `Work::since` is the pull's: an answer fetched before it is lacking. Of a pull that asks everything again,
 the host keeps when the first since the study's last whole one began, and forgets it once one ends whole,

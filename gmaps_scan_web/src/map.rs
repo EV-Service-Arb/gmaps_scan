@@ -465,7 +465,10 @@ pub fn MapView() -> impl IntoView {
 						s.legend
 							.get()
 							.and_then(|l| l.grid)
-							.map(|g| format!(" ({} nodes, {} m apart)", g.nodes, g.step_m))
+							.map(|g| match g.cut {
+								0 => format!(" ({} tiles, {} m apart)", g.tiles, g.step_m),
+								c => format!(" ({} tiles, {} m apart, {c} cut for demand)", g.tiles, g.step_m),
+							})
 					}}
 				</label>
 			</div>
@@ -812,20 +815,27 @@ mod imp {
 		});
 
 		Effect::new(move |_| {
+			let Some(r) = s.reach.get() else { return };
+			s.mounted.track();
+			overlay(|o| {
+				if let Err(e) = o.reach(r.depth, r.precision, r.cut) {
+					s.banner.set(Some(format!("⚠ {}", String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
+				}
+			});
+		});
+
+		Effect::new(move |_| {
 			let pulling = s.pulling.get();
 			s.shown.track();
 			let shown = at(s);
-			let nodes = pulling.filter(|(of, _)| Some(of) == shown.as_ref()).and_then(|(_, p)| {
-				s.model.with_value(|m| {
-					let drawn = &m.as_ref()?.payload.sampling.nodes;
-					if let Some(stray) = p.nodes.iter().find(|n| !drawn.iter().any(|d| d.at == n.0)) {
-						s.banner.set(Some(format!("⚠ the pull asks from {:?}, a node this map does not draw", stray.0)));
-					}
-					Some(drawn.iter().flat_map(|d| p.of(d.at)).collect::<Vec<u32>>())
-				})
+			let tiles = pulling.filter(|(of, _)| Some(of) == shown.as_ref()).map(|(_, p)| {
+				p.tiles
+					.iter()
+					.flat_map(|(t, asked, done)| [t.lat[0], t.lat[1], t.lon[0], t.lon[1], f64::from(*done), f64::from(*asked)])
+					.collect::<Vec<f64>>()
 			});
 			overlay(|o| {
-				if let Err(e) = o.pulling(nodes) {
+				if let Err(e) = o.pulling(tiles) {
 					s.banner.set(Some(format!("⚠ {}", String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
 				}
 			});

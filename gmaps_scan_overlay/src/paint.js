@@ -179,6 +179,7 @@ function lattice(ctx, nodes, X, Y) {
 	ctx.textBaseline = 'middle';
 	ctx.font = '700 10px system-ui,sans-serif';
 	for (const n of nodes) {
+		if (n.x === undefined) continue; // a finer tile, drawn as its square alone
 		const x = X(n.x), y = Y(n.y);
 		if (n.b === null || n.b === undefined) {
 			if (!n.t) continue;

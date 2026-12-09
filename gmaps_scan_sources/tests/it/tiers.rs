@@ -81,7 +81,7 @@ fn a_competitor_is_tiered_by_the_search_that_found_it() {
 	}];
 	let work = Work::at(&dir, Box::new(held.clone()));
 
-	let asked = poi::cached(&category, node.to_vec().into(), &work).unwrap().asks(WHOLE).unwrap();
+	let asked = poi::cached(&category, node.to_vec().into(), &work).unwrap().asks(WHOLE, &[node[0].tile]).unwrap();
 	let mut queries: Vec<String> = Vec::new();
 	for a in &asked {
 		if !queries.iter().any(|q| q == term(a)) {
@@ -116,7 +116,11 @@ fn a_competitor_is_tiered_by_the_search_that_found_it() {
 	}
 
 	let inv = poi::cached(&category, node.to_vec().into(), &work).unwrap();
-	assert!(inv.asks(WHOLE).unwrap().is_empty(), "every search is answered: {:?}", inv.asks(WHOLE).unwrap());
+	assert!(
+		inv.asks(WHOLE, &[node[0].tile]).unwrap().is_empty(),
+		"every search is answered: {:?}",
+		inv.asks(WHOLE, &[node[0].tile]).unwrap()
+	);
 	let tiers: BTreeMap<&str, &str> = inv.pois.iter().map(|p| (p.id.as_str(), p.tier.as_str())).collect();
 	assert_eq!(
 		tiers,

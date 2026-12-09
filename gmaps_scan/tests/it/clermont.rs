@@ -66,10 +66,10 @@ fn clermont_core() {
 	assert_eq!(p.center, [45.7797, 3.0865], "a city stands on its town hall");
 	let centres: Vec<[f64; 2]> = p.ring.chunks(8).map(|r| [(r[1] + r[3] + r[5] + r[7]) / 4., (r[0] + r[2] + r[4] + r[6]) / 4.]).collect();
 	assert!(
-		centres.iter().all(|&c| p.sampling.nodes.iter().any(|n| n.tile.contains(c))),
+		centres.iter().all(|&c| p.sampling.level(0).iter().any(|n| n.tile.contains(c))),
 		"a cell is drawn only where the sweep lists"
 	);
-	assert!(p.sampling.nodes.iter().all(|n| centres.iter().any(|&c| n.tile.contains(c))), "and over every tile it lists");
+	assert!(p.sampling.level(0).iter().all(|n| centres.iter().any(|&c| n.tile.contains(c))), "and over every tile it lists");
 	assert_eq!(
 		p.name, "Service d'esthétique automobile·FR·clermont-ferrand",
 		"the study names itself off its trade, country and area"

@@ -172,8 +172,9 @@ fn main() -> Result<()> {
 			let reach = Reach {
 				depth: cfg.depth,
 				precision: cfg.precision,
+				cut: cfg.cut,
 			};
-			reach.check().wrap_err("settings' depth and precision")?;
+			reach.check().wrap_err("settings' depth, precision and cut")?;
 			let buyer = Arc::new(buys(works.clone())?);
 			gmaps_scan_web::serve(
 				SocketAddr::from(([127, 0, 0, 1], port)),

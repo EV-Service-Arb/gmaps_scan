@@ -1,6 +1,6 @@
 //! The sweep asks each term's listing of each node's tile, to the pull's depth, and takes what it lists as
 //! all there is at that precision.
-use gmaps_scan_core::{Category, Country, Excluded, Gcid, Keyword, Node};
+use gmaps_scan_core::{Category, Country, Excluded, Gcid, Keyword, Node, grid::Bbox};
 use gmaps_scan_sources::{Frame, Work, poi};
 
 use crate::{Answers, WHOLE, listed};
@@ -40,7 +40,8 @@ fn a_full_tile_is_asked_no_further() {
 			raw_m: 1400.,
 		})
 		.collect();
-	let asks = poi::cached(&plumber(), nodes.to_vec().into(), &work).unwrap().asks(WHOLE).unwrap();
+	let tiles: Vec<Bbox> = nodes.iter().map(|n| n.tile).collect();
+	let asks = poi::cached(&plumber(), nodes.to_vec().into(), &work).unwrap().asks(WHOLE, &tiles).unwrap();
 	assert_eq!(asks.len(), nodes.len(), "one listing of each tile");
 	for (t, a) in asks.iter().enumerate() {
 		let places: Vec<_> = (0..60)
@@ -49,7 +50,11 @@ fn a_full_tile_is_asked_no_further() {
 		held.answer(a, listed(&places, true));
 	}
 	let inv = poi::cached(&plumber(), nodes.to_vec().into(), &work).unwrap();
-	assert!(inv.asks(WHOLE).unwrap().is_empty(), "{} more listings after one to the depth", inv.asks(WHOLE).unwrap().len());
+	assert!(
+		inv.asks(WHOLE, &tiles).unwrap().is_empty(),
+		"{} more listings after one to the depth",
+		inv.asks(WHOLE, &tiles).unwrap().len()
+	);
 	assert_eq!(inv.calls, asks.len());
 	assert_eq!(inv.pois.len(), asks.len() * 60);
 	assert!(inv.held.iter().all(|h| (h.asks, h.held) == (1, 1)), "each tile's one listing is held");

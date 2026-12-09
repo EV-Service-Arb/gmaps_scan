@@ -9,7 +9,7 @@ use gmaps_scan_core::{Ask, Key, Node, Reach, grid::Bbox};
 use gmaps_scan_sources::{Answered, Held};
 
 /// The sweep as Places reads it whole: 60 places a listing, the lattice's own step.
-const WHOLE: Reach = Reach { depth: 60, precision: 0 };
+const WHOLE: Reach = Reach { depth: 60, precision: 0, cut: 0 };
 
 /// Answers a test hands in as the host would have bought them, fetched now.
 #[derive(Clone, Default)]

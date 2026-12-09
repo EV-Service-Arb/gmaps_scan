@@ -5,7 +5,8 @@ use std::{
 };
 
 use gmaps_scan_core::{
-	HeldOut, LatLng, Model, Payload,
+	HeldOut, LatLng, Model, Payload, Reach,
+	grid::Bbox,
 	model::{Ages, HAZE, LEVELS, LayerRef, LayerSpec, Selection, Summary, TradeLayer, categories, fmt, haze, layer_id, ramp, world_x, world_y},
 	payload::Scale,
 };
@@ -61,10 +62,13 @@ pub struct Legend {
 
 #[derive(Clone, Deserialize, PartialEq, Serialize, Tsify)]
 pub struct Grid {
+	/// Of the tiles at the reach's precision.
 	pub step_m: f64,
-	pub nodes: usize,
-	/// Nodes whose asks are all held and none older than `older`, some, and none; null without a
-	/// category.
+	/// Of those, how many a pull asks, and how many its cut leaves out.
+	pub tiles: usize,
+	pub cut: usize,
+	/// Of the tiles a pull starts from, those whose asks are all held and none older than `older`,
+	/// some, and none; null without a category.
 	pub reuse: Option<[usize; 3]>,
 	/// The colour of each of those three.
 	pub colors: [String; 3],
@@ -163,6 +167,7 @@ impl Overlay {
 				dots: false,
 				grid: true,
 				older_s: None,
+				reach: None,
 				pulling: None,
 				hide_imputed: false,
 				legend: None,
@@ -286,7 +291,18 @@ impl Overlay {
 		});
 	}
 
-	/// The sampling lattice: each node's tile and the node, coloured by what of it is held.
+	/// How far a pull reaches: the lattice is drawn at its precision, less what its cut leaves out.
+	pub fn reach(&self, depth: u8, precision: i8, cut: u8) -> Result<(), JsError> {
+		let reach = Reach { depth, precision, cut };
+		reach.check().map_err(|e| JsError::new(&e.to_string()))?;
+		run(&self.inner, |i| {
+			i.reach = Some(reach);
+			i.repaint()
+		});
+		Ok(())
+	}
+
+	/// The sampling lattice: each tile a pull starts from and its node, coloured by what of it is held.
 	pub fn grid(&self, on: bool) {
 		run(&self.inner, |i| {
 			i.grid = on;
@@ -302,17 +318,37 @@ impl Overlay {
 		});
 	}
 
-	/// A pull under way: each node's searches answered and asked, in pairs, by `Payload.sampling.nodes`
-	/// index; null once it ends. A node it asks of is badged with both, coloured by how far along it is.
-	pub fn pulling(&self, nodes: Option<Vec<u32>>) -> Result<(), JsError> {
-		let drawn = self.inner.borrow().model.as_ref().map_or(0, |m| m.payload.sampling.nodes.len());
-		if let Some(n) = &nodes
-			&& n.len() != 2 * drawn
-		{
-			return Err(JsError::new(&format!("pulling: {} numbers for {drawn} nodes, two apiece", n.len())));
-		}
+	/// A pull under way: each tile it asks of, as south, north, west, east, then its searches answered
+	/// and asked; null once it ends. A tile it starts from is badged with the sums under it, coloured
+	/// by how far along it is.
+	pub fn pulling(&self, tiles: Option<Vec<f64>>) -> Result<(), JsError> {
+		let tiles = match tiles {
+			None => None,
+			Some(t) => {
+				if t.len() % 6 != 0 {
+					return Err(JsError::new(&format!("pulling: {} numbers, six apiece", t.len())));
+				}
+				let i = self.inner.borrow();
+				let (Some(m), Some(reach)) = (i.model.as_ref(), i.reach) else {
+					return Err(JsError::new("pulling: of no study shown at a reach"));
+				};
+				let roots = m.payload.sampling.roots(reach);
+				let mut out = Vec::new();
+				for c in t.chunks_exact(6) {
+					let tile = Bbox {
+						lat: [c[0], c[1]],
+						lon: [c[2], c[3]],
+					};
+					if !roots.iter().any(|r| r.tile.covers(&tile)) {
+						return Err(JsError::new(&format!("the pull asks of {tile:?}, under no tile this map draws")));
+					}
+					out.push((tile, c[4] as u32, c[5] as u32));
+				}
+				Some(out)
+			}
+		};
 		run(&self.inner, |i| {
-			i.pulling = nodes;
+			i.pulling = tiles;
 			i.repaint()
 		});
 		Ok(())
@@ -375,8 +411,9 @@ struct Inner {
 	dots: bool,
 	grid: bool,
 	older_s: Option<f64>,
-	/// Of a pull under way, each node's searches answered and asked, in pairs.
-	pulling: Option<Vec<u32>>,
+	reach: Option<Reach>,
+	/// Of a pull under way, each tile it asks of, and its searches answered and asked.
+	pulling: Option<Vec<(Bbox, u32, u32)>>,
 	hide_imputed: bool,
 	legend: Option<Legend>,
 	/// Kept alive while attached: `paint.js` calls them on settle, on a dot's click, under the cursor
@@ -519,21 +556,27 @@ impl Inner {
 		})
 	}
 
-	/// The lattice onto the scene, each node's ring by its reuse and its badge by a pull's progress, and
-	/// what the legend says of it.
+	/// The lattice at the reach onto the scene — each tile a pull starts from, its ring by its reuse and
+	/// its badge by a pull's progress, and above level 0 the finer tiles kept — and what the legend
+	/// says of it.
 	fn lattice(&self, m: &Model) -> Option<Grid> {
 		let s = &m.payload.sampling;
-		let reuse: Option<Vec<usize>> = s.held.as_ref().map(|h| h.iter().map(|h| reuse(h, self.older_s, self.now_s)).collect());
-		if !self.grid && self.pulling.is_none() {
+		let Some(reach) = self.reach.filter(|_| self.grid || self.pulling.is_some()) else {
 			self.scene.grid("[]");
 			return None;
-		}
-		let nodes: Vec<serde_json::Value> = s
-			.nodes
+		};
+		let (roots, kept) = (s.roots(reach), s.kept(reach));
+		let reuse: Option<Vec<usize>> = roots.iter().map(|r| r.held.as_ref().map(|h| reuse(h, self.older_s, self.now_s))).collect();
+		let box_of = |t: &Bbox| [world_x(t.lon[0]), world_y(t.lat[1]), world_x(t.lon[1]), world_y(t.lat[0])];
+		let mut nodes: Vec<serde_json::Value> = roots
 			.iter()
 			.enumerate()
 			.map(|(n, node)| {
-				let pulled = self.pulling.as_ref().map(|p| (p[2 * n], p[2 * n + 1])).filter(|(_, asked)| *asked > 0);
+				let pulled = self
+					.pulling
+					.as_ref()
+					.map(|p| p.iter().filter(|(t, ..)| node.tile.covers(t)).fold((0, 0), |(d, a), (_, done, asked)| (d + done, a + asked)))
+					.filter(|(_, asked)| *asked > 0);
 				let badge = pulled.map(|(done, asked)| {
 					(
 						format!("{done}/{asked}"),
@@ -546,19 +589,22 @@ impl Inner {
 						}],
 					)
 				});
-				let (lat, lon) = (node.tile.lat, node.tile.lon);
 				serde_json::json!({
 					"x": world_x(node.at[1]), "y": world_y(node.at[0]),
-					"t": self.grid.then(|| [world_x(lon[0]), world_y(lat[1]), world_x(lon[1]), world_y(lat[0])]),
+					"t": self.grid.then(|| box_of(&node.tile)),
 					"c": reuse.as_ref().map_or(UNASKED, |r| REUSE[r[n]]),
 					"b": badge.as_ref().map(|b| &b.0), "bc": badge.as_ref().map(|b| b.1),
 				})
 			})
 			.collect();
+		if self.grid && reach.precision > 0 {
+			nodes.extend(kept.iter().map(|k| serde_json::json!({ "t": box_of(&k.tile) })));
+		}
 		self.scene.grid(&serde_json::to_string(&nodes).expect("a Vec<Value> serialises"));
 		self.grid.then(|| Grid {
-			step_m: s.step_m,
-			nodes: s.nodes.len(),
+			step_m: s.step_m / 2_f64.powi(i32::from(reach.precision)),
+			tiles: kept.len(),
+			cut: s.level(reach.precision).len() - kept.len(),
 			reuse: reuse.as_ref().map(|r| [0, 1, 2].map(|k| r.iter().filter(|x| **x == k).count())),
 			colors: REUSE.map(str::to_owned),
 		})

@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gmaps_scan::{Work, testing};
-use gmaps_scan_core::{Area, Around, Ask, Country, Cover, Definition, LatLng, Payload, Sampling};
+use gmaps_scan_core::{Area, Around, Ask, Country, Cover, Definition, HeldOut, LatLng, Payload, Sampling};
 
 use crate::{Answers, Dir, plumber};
 
@@ -34,7 +34,7 @@ fn sampled(center: LatLng, sampling: Sampling) -> Area {
 fn rings_about(p: &Payload, at: LatLng) -> Vec<usize> {
 	let s = p.sampling.step_m;
 	p.sampling
-		.nodes
+		.level(0)
 		.iter()
 		.map(|n| {
 			let d = ((n.at[1] - at.lng) * 111_320. * at.lat.to_radians().cos()).hypot((n.at[0] - at.lat) * 111_320.);
@@ -61,7 +61,10 @@ impl Fixture {
 	}
 
 	fn asks(&self, def: &Definition) -> Vec<Ask> {
-		gmaps_scan::load(def).unwrap().asks(&self.work(), gmaps_scan_core::Reach { depth: 60, precision: 0 }).unwrap()
+		gmaps_scan::load(def)
+			.unwrap()
+			.asks(&self.work(), gmaps_scan_core::Reach { depth: 60, precision: 0, cut: 0 })
+			.unwrap()
 	}
 
 	fn build(&self, def: &Definition) -> Payload {
@@ -80,7 +83,7 @@ fn def(area: Area, traded: bool) -> Definition {
 fn node_of(p: &Payload, a: &Ask) -> usize {
 	let Ask::Listing { listing, .. } = a else { panic!("a study asks listings: {a:?}") };
 	p.sampling
-		.nodes
+		.level(0)
 		.iter()
 		.position(|n| match listing.around {
 			Around::Near { at, .. } => at == n.at,
@@ -111,7 +114,10 @@ fn core_and_hull_of_one_city_ask_identical_tiles() {
 	assert!(!a.is_empty(), "nothing is held yet");
 	assert_ne!((pc.center, pc.radius_m), (ph.center, ph.radius_m), "two covers frame two circles");
 	assert_eq!(pc.sampling.step_m, ph.sampling.step_m);
-	let shared: Vec<&Ask> = a.iter().filter(|x| ph.sampling.nodes.iter().any(|n| n.at == pc.sampling.nodes[node_of(&pc, x)].at)).collect();
+	let shared: Vec<&Ask> = a
+		.iter()
+		.filter(|x| ph.sampling.level(0).iter().any(|n| n.at == pc.sampling.level(0)[node_of(&pc, x)].at))
+		.collect();
 	assert!(!shared.is_empty(), "the two circles overlap");
 	for x in shared {
 		assert!(b.contains(x), "a node both stand on is asked differently:\n{x:?}");
@@ -140,7 +146,7 @@ fn a_city_at_a_radius_frames_it_about_its_centre_on_the_citys_lattice() {
 	assert_eq!(wide.radius_m, 3000.);
 	assert_ne!(core.radius_m, 3000., "the fixture's Core is another, or this shows nothing");
 	assert_eq!(wide.sampling.step_m, core.sampling.step_m);
-	let at = |p: &Payload| p.sampling.nodes.iter().map(|n| n.at).collect::<Vec<_>>();
+	let at = |p: &Payload| p.sampling.level(0).iter().map(|n| n.at).collect::<Vec<_>>();
 	assert!(
 		at(&core).iter().all(|n| at(&wide).contains(n)) || at(&wide).iter().all(|n| at(&core).contains(n)),
 		"one lattice under both"
@@ -160,11 +166,11 @@ fn a_point_lattice_is_anchored_on_its_own_centre() {
 	let f = Fixture::new("anchored");
 	for center in [testing::CENTER, LatLng { lat: 45.7812345, lng: 3.0712345 }] {
 		let p = f.build(&def(point(center), false));
-		assert!(p.sampling.nodes.len() > 4, "a point gets several nodes: {}", p.sampling.nodes.len());
+		assert!(p.sampling.level(0).len() > 4, "a point gets several nodes: {}", p.sampling.level(0).len());
 		assert!(
-			p.sampling.nodes.iter().any(|n| n.at == [center.lat, center.lng]),
+			p.sampling.level(0).iter().any(|n| n.at == [center.lat, center.lng]),
 			"no node at {center:?}: {:?}",
-			p.sampling.nodes.iter().map(|n| n.at).collect::<Vec<_>>()
+			p.sampling.level(0).iter().map(|n| n.at).collect::<Vec<_>>()
 		);
 	}
 }
@@ -182,8 +188,8 @@ fn a_rings_point_stands_on_its_centre_and_on_rings_a_step_apart() {
 	for k in 0..=outer {
 		assert_eq!(ks.iter().filter(|&&x| x == k).count(), (6 * k).max(1), "ring {k} of {ks:?}");
 	}
-	assert!(p.sampling.nodes.iter().any(|n| n.at == [center.lat, center.lng]), "no node at {center:?}");
-	for n in &p.sampling.nodes {
+	assert!(p.sampling.level(0).iter().any(|n| n.at == [center.lat, center.lng]), "no node at {center:?}");
+	for n in p.sampling.level(0) {
 		let side = |b: [f64; 2], m: f64| (b[1] - b[0]) * m;
 		assert!((side(n.tile.lat, 111_320.) - p.sampling.step_m).abs() < 0.1, "{n:?}");
 		assert!((side(n.tile.lon, 111_320. * center.lat.to_radians().cos()) - p.sampling.step_m).abs() < 0.1, "{n:?}");
@@ -213,10 +219,10 @@ fn a_node_within_a_twentieth_of_a_step_of_a_held_one_is_that_one() {
 	let (p, asks) = (f.build(&nudged), f.asks(&nudged));
 	assert_eq!(p.sampling.step_m, step);
 	let mut same = 0;
-	for n in &p.sampling.nodes {
+	for n in p.sampling.level(0) {
 		let Some(h) = held
 			.sampling
-			.nodes
+			.level(0)
 			.iter()
 			.find(|h| (h.at[0] - n.at[0]).abs() * 111_320. < 0.1 * step && (h.at[1] - n.at[1]).abs() * 111_320. < 0.1 * step)
 		else {
@@ -225,10 +231,10 @@ fn a_node_within_a_twentieth_of_a_step_of_a_held_one_is_that_one() {
 		assert_eq!((n.at, n.tile), (h.at, h.tile), "a node {off}° off a held one stands apart from it");
 		same += 1;
 	}
-	assert!(same > 4, "{same} of {} nodes are the held lattice's", p.sampling.nodes.len());
+	assert!(same > 4, "{same} of {} nodes are the held lattice's", p.sampling.level(0).len());
 	for a in &asks {
-		let n = &p.sampling.nodes[node_of(&p, a)];
-		assert!(!held.sampling.nodes.iter().any(|h| h.at == n.at), "{} is held, and asked again", a.key());
+		let n = &p.sampling.level(0)[node_of(&p, a)];
+		assert!(!held.sampling.level(0).iter().any(|h| h.at == n.at), "{} is held, and asked again", a.key());
 	}
 }
 
@@ -238,21 +244,21 @@ fn a_node_within_a_twentieth_of_a_step_of_a_held_one_is_that_one() {
 fn sampling_reports_reuse_per_node() {
 	let f = Fixture::new("reuse");
 	let alone = f.build(&def(city(testing::CHAMALIERES, Cover::Core), false));
-	assert!(!alone.sampling.nodes.is_empty(), "the lattice is the location's");
-	assert!(alone.sampling.held.is_none(), "with nothing asked of it");
+	assert!(!alone.sampling.level(0).is_empty(), "the lattice is the location's");
+	assert!(alone.sampling.level(0).iter().all(|n| n.held.is_none()), "with nothing asked of it");
 
 	let traded = def(city(testing::CHAMALIERES, Cover::Core), true);
 	let asks = f.asks(&traded);
 	let before = f.build(&traded);
-	assert_eq!(before.sampling.nodes.len(), alone.sampling.nodes.len(), "a category moves no node");
-	let held = before.sampling.held.as_ref().expect("a category asks of every node");
+	assert_eq!(before.sampling.level(0).len(), alone.sampling.level(0).len(), "a category moves no node");
+	let held: Vec<HeldOut> = before.sampling.level(0).iter().map(|n| n.held.clone().expect("a category asks of every node")).collect();
 	assert!(held.iter().all(|h| h.held == 0 && h.asks == 1), "one query, nothing held");
 
 	let then = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
 	f.held.answer(&asks[0], crate::listed(Vec::new(), 60, false), then);
 	let after = f.build(&traded);
 	let n = node_of(&after, &asks[0]);
-	let held = after.sampling.held.as_ref().unwrap();
+	let held: Vec<HeldOut> = after.sampling.level(0).iter().map(|n| n.held.clone().unwrap()).collect();
 	assert_eq!((held[n].held, held[n].oldest_s), (1, Some(1_700_000_000)));
 	assert_eq!(held.iter().filter(|h| h.held > 0).count(), 1);
 }

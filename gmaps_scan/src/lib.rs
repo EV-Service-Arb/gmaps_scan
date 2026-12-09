@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eyre::{Result, WrapErr, bail, ensure};
 use gmaps_scan_core::{
-	Area, Around, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, Reach, SamplingOut, Scale, Searches,
-	TierOut,
+	Area, Around, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, MAX_PRECISION, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, Reach, SamplingOut, Scale,
+	Searches, TierOut,
 	grid::Bbox,
 	model::CUTOFF,
 	payload,
@@ -126,7 +126,8 @@ impl Study {
 		self.keep(work)?;
 		let Some(c) = &self.def.category else { return Ok(Vec::new()) };
 		let s = self.sampled(work)?;
-		poi::cached(c, s.tiles, work)?.asks(reach)
+		let kept = self.kept(&s, reach, work)?;
+		poi::cached(c, s.tiles, work)?.asks(reach, &kept)
 	}
 
 	/// What a pull of this study at `reach` buys, as [`asks`](Self::asks) does.
@@ -140,7 +141,8 @@ impl Study {
 			});
 		};
 		let s = self.sampled(work)?;
-		poi::cached(c, s.tiles, work)?.quote(reach)
+		let kept = self.kept(&s, reach, work)?;
+		poi::cached(c, s.tiles, work)?.quote(reach, &kept)
 	}
 
 	/// How its category files what is held, and what a pull at `reach` lacks: a preview, so the
@@ -152,10 +154,11 @@ impl Study {
 			.as_ref()
 			.ok_or_else(|| eyre::eyre!("{} is an area on its own, with nothing to file", self.name))?;
 		let s = self.sampled(work)?;
+		let kept = self.kept(&s, reach, work)?;
 		let inv = poi::cached(c, s.tiles, work)?;
 		Ok(gmaps_scan_core::Filing {
 			tiers: poi::tiers(c)?.into_iter().map(|(name, weight)| TierOut { name, weight }).collect(),
-			lacking: inv.quote(reach)?,
+			lacking: inv.quote(reach, &kept)?,
 			competitors: inv.pois,
 			excluded: inv.excluded,
 		})
@@ -177,17 +180,31 @@ impl Study {
 			}
 		}
 		let Sampled { frame, lattice, nodes, tiles } = s;
+		let levels: Vec<i8> = tiles.tiles.iter().map(|t| t.level).collect();
+		let mut sampling = SamplingOut {
+			step_m: lattice.step_m(),
+			bias_m: lattice.bias_m(),
+			levels: (-MAX_PRECISION..=MAX_PRECISION)
+				.map(|p| {
+					let at = level(&tiles, p);
+					let demand = demand(&cells, &at);
+					at.iter()
+						.enumerate()
+						.map(|(i, n)| NodeOut {
+							at: n.at,
+							tile: n.tile,
+							demand: demand.as_ref().map(|d| d[i]),
+							held: None,
+						})
+						.collect()
+				})
+				.collect(),
+		};
 		let s = Sampled {
 			frame,
 			lattice,
 			nodes,
 			tiles: Vec::new().into(),
-		};
-		let mut sampling = SamplingOut {
-			step_m: s.lattice.step_m(),
-			bias_m: s.lattice.bias_m(),
-			nodes: s.nodes.iter().map(|n| NodeOut { at: n.at, tile: n.tile }).collect(),
-			held: None,
 		};
 		let grid = Model::try_new(Payload {
 			name: self.name.clone(),
@@ -207,8 +224,15 @@ impl Study {
 			Some(c) => {
 				let inv = poi::cached(c, tiles, work)?;
 				let asked = probe::cached(work, &plan(c, &s))?;
-				sampling.held = Some(inv.held.clone());
-				let missing: usize = inv.held.iter().map(|h| h.asks - h.held).sum();
+				for p in -MAX_PRECISION..=0 {
+					let held = inv.held.iter().zip(&levels).filter(|(_, l)| **l == p).map(|(h, _)| h);
+					let at = &mut sampling.levels[usize::try_from(p + MAX_PRECISION).expect("a level is within the precisions")];
+					assert_eq!(at.len(), held.clone().count(), "level {p} is the sweep's own tiles");
+					for (n, h) in at.iter_mut().zip(held) {
+						n.held = Some(h.clone());
+					}
+				}
+				let missing: usize = sampling.level(0).iter().map(|n| n.held.as_ref().expect("set above")).map(|h| h.asks - h.held).sum();
 				let notice = (missing > 0).then(|| Notice {
 					text: match inv.pois.len() {
 						0 => format!("{missing} of the listings this study is built from hold nothing, and a pull buys them. {EMPTY}"),
@@ -249,6 +273,19 @@ impl Study {
 			trade,
 			notice,
 			..grid.payload
+		})
+	}
+
+	/// The tiles at `reach`'s precision a pull asks of: those its cut keeps, of the category's demand.
+	fn kept(&self, s: &Sampled, reach: Reach, work: &Work) -> Result<Vec<Bbox>> {
+		let at = level(&s.tiles, reach.precision);
+		let demand = match reach.cut {
+			0 => None,
+			_ => demand(&self.cells(&s.nodes, work)?, &at),
+		};
+		Ok(match demand {
+			None => at.iter().map(|n| n.tile).collect(),
+			Some(d) => at.iter().zip(reach.kept(&d)).filter(|(_, k)| *k).map(|(n, _)| n.tile).collect(),
 		})
 	}
 
@@ -374,6 +411,23 @@ struct Sampled {
 	lattice: Lattice,
 	nodes: Vec<Node>,
 	tiles: Tiles,
+}
+
+/// Level `p`'s tiles: to 0 the sweep's own, above it each of 0's quadrants, `p` deep.
+fn level(tiles: &Tiles, p: i8) -> Vec<Node> {
+	let own: Vec<Node> = tiles.tiles.iter().filter(|t| t.level == p.min(0)).map(|t| t.node).collect();
+	(0..p).fold(own, |at, _| at.iter().flat_map(lattice::quadrants).collect())
+}
+
+/// What the category's demand sums to over the cells whose centre is in each tile; none without one.
+fn demand(cells: &Cells, tiles: &[Node]) -> Option<Vec<f64>> {
+	let d = cells.demand.as_ref()?;
+	Some(
+		tiles
+			.iter()
+			.map(|n| cells.grid.cells.iter().zip(d).filter(|(c, _)| n.tile.contains(c.centre())).map(|(_, v)| v).sum())
+			.collect(),
+	)
 }
 
 /// One listing per node and weighted term, near the node, at the lattice's bias.
