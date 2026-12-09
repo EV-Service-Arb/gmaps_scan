@@ -874,9 +874,10 @@ mod imp {
 		s.on_file.set(served.on_file);
 		s.older.set(served.old);
 		s.reach.set(Some(served.reach));
-		if let [only] = served.vias[..] {
-			s.via.set(Some(only));
-		}
+		s.via.set(match served.vias[..] {
+			[only] => Some(only),
+			ref vias => vias.contains(&gmaps_scan_core::Via::Places).then_some(gmaps_scan_core::Via::Places),
+		});
 		s.vias.set(served.vias);
 		match crate::tabs::load_keys().await {
 			Ok(Some(k)) => s.keys.set(k),

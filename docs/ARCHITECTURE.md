@@ -189,7 +189,7 @@ refusal of its own, which a host with other keys sits out. What that costs:
 - a host that charges for listings prices each Via's units by hand.
 
 A study run in the CLI's GUI is the CLI's pull of its whole `Definition`, of the Via picked among
-settings' `listing` (Google Places on settings' `places_key`), at the reach the GUI picks, settings'
+settings' `listing` (Google Places, where it is one, until another is) (Google Places on settings' `places_key`), at the reach the GUI picks, settings'
 `depth` and `precision` until it does (precision none: the lattice's own step). It buys what the cache
 lacks, and asks again of what it holds: everything, what is older than the GUI says, or nothing. It
 tells each round and each listing of it answered as it goes, by the node (`Ask::node`) it is asked from,
