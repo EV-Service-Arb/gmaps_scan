@@ -28,8 +28,9 @@ body{font:13px/1.45 system-ui,sans-serif} /* not on html: the uikit is sized in 
 #ctl{top:40px;left:10px;width:266px;max-height:calc(100% - 70px);overflow:auto}
 #report{bottom:10px;left:10px;width:266px;max-height:52%;overflow:auto}
 #banner{position:absolute;z-index:7;top:40px;left:50%;transform:translateX(-50%);
-        background:#4a1d1de6;color:#ffb4b4;border:1px solid #7a2b2b;border-radius:6px;padding:6px 10px;
+        background:#1d2a40e6;color:#b8d4ff;border:1px solid #2f4a75;border-radius:6px;padding:6px 10px;
         max-width:min(680px,80vw);max-height:30vh;overflow:auto;white-space:pre-wrap;line-height:1.45}
+#banner.wrong{background:#4a1d1de6;color:#ffb4b4;border-color:#7a2b2b}
 h4{margin:0 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#8fa3c8}
 h4.fold{cursor:pointer;user-select:none;margin-top:10px}h4.fold:hover{color:#b8c8e8}
 .ages{position:relative;height:36px;margin:6px 0 16px;border-bottom:1px solid #4a5361}
@@ -49,6 +50,7 @@ select{background:#2a2f38;color:#e8e8ea;border:1px solid #3a4150;border-radius:5
 :where(.panel) button.busy{opacity:1;background:#2152c4;box-shadow:inset 0 2px 6px rgba(0,0,0,.5);transform:translateY(1px);font-variant-numeric:tabular-nums}
 .spin{display:inline-block;width:9px;height:9px;margin-right:7px;vertical-align:-1px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+button .cost{display:block;margin-top:2px;font-size:10.5px;opacity:.85}
 button.sec{background:#39404d}button.sec:hover{background:#4a5361}
 .acts{float:right;display:flex;gap:4px;margin:-2px -2px 0 6px}
 button.act{width:22px;margin:0;padding:2px 0;background:#39404d;font-size:12px;line-height:1}

@@ -22,7 +22,7 @@ export async function mount(el, lat, lng, zoom, onPin) {
 		S.set(el, { map, onPin, pins: new Map() });
 		return map;
 	} catch (e) {
-		return `⚠ map failed to load — ${(e && e.message) || e}`;
+		return `map failed to load — ${(e && e.message) || e}`;
 	}
 }
 

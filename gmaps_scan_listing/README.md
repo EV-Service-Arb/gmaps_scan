@@ -1,7 +1,7 @@
 Google's list of places for a term about an area, and a place described, answered by whichever provider a
 run names ([`gmaps_scan_core::Via`]). [`Listings`] answers a core `Ask::Listing` as a [`gmaps_scan_core::Listed`]
-and an `Ask::Place` as a [`gmaps_scan_core::Place`], whoever answered, and says what it spent in that
-provider's units ([`Bought`], [`most`]). A host names a provider only where it builds the [`Config`].
+and an `Ask::Place` as a [`gmaps_scan_core::Place`], whoever answered, and says what it cost in USD
+([`Bought`]); what a listing can come to is priced before it is asked ([`listing_most`]). A host names a provider only where it builds the [`Config`].
 
 - **Google Places**: Text Search, a listing's pages chained inside one ask, and Place Details, on the key the
   host hands each ask.

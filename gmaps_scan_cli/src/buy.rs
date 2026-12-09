@@ -16,7 +16,7 @@ use std::{
 use eyre::{Result, WrapErr, ensure, eyre};
 use gmaps_scan::scan;
 use gmaps_scan_core::{
-	Ask, Definition, Reach, Searches, Via,
+	Ask, Definition, Fields, Reach, Searches, Via,
 	scan::{Read, Setup},
 };
 use gmaps_scan_listing::Listings;
@@ -42,26 +42,27 @@ pub struct Buys {
 }
 
 impl Buys {
-	/// `ask` answered, a listing or a place by `via`, and kept, in a run that `began`. A refusal is said as its
-	/// sentence alone, and nothing of it is kept.
-	fn buy(&self, cache: &Cache, ask: &Ask, via: Option<Via>, began: SystemTime) -> Result<()> {
-		let answer = match ask {
+	/// `ask` answered, a listing or a place by `via`, and kept, in a run that `began`; the USD it cost. A refusal
+	/// is said as its sentence alone, and nothing of it is kept.
+	fn buy(&self, cache: &Cache, ask: &Ask, via: Option<Via>, began: SystemTime) -> Result<f64> {
+		let (answer, usd) = match ask {
 			Ask::Pack(at) => {
 				let packs = self.packs.as_ref().ok_or_else(|| eyre!("a Maps pack is answered through settings' `pack`, which is unset"))?;
-				serde_json::to_value(self.rt.block_on(packs.answer(at)).map_err(|r| eyre!("{r}"))?)?
+				(serde_json::to_value(self.rt.block_on(packs.answer(at)).map_err(|r| eyre!("{r}"))?)?, 0.) // read off Maps in a browser, billed by no one
 			}
 			Ask::Keywords(_) => unreachable!("the CLI asks no keyword data"),
 			Ask::Listing { .. } | Ask::Place { .. } => {
 				let listings = self.listings.as_ref().ok_or_else(|| eyre!("a listing is answered through settings' `listing`, which is unset"))?;
 				let via = via.ok_or_else(|| eyre!("a listing or a place is bought of the via a run names, and this one names none"))?;
-				match via {
+				let bought = match via {
 					Via::Places => self.keys.answer(began, |key| self.rt.block_on(listings.answer(ask, via, Some(key))))?,
 					Via::DataForSeo => self.rt.block_on(listings.answer(ask, via, None)).map_err(|r| eyre!("{r}"))?,
-				}
-				.answer
+				};
+				(bought.answer, bought.usd)
 			}
 		};
-		cache.keep(ask, &answer, SystemTime::now())
+		cache.keep(ask, &answer, SystemTime::now())?;
+		Ok(usd)
 	}
 
 	/// What a scan of §setup§ holds since its run began, having bought what it lacks of §via§ when §buy§;
@@ -129,14 +130,15 @@ impl Buyer for Buys {
 				.map(|via| Priced {
 					via,
 					unit: gmaps_scan_listing::unit(via).to_owned(),
-					units: gmaps_scan_listing::listing_most(reach.depth, via)
-						.map(|m| {
-							let m = usize::try_from(m).expect("a listing's units fit");
-							Searches {
+					units: gmaps_scan_listing::listing_most(reach.depth, Fields::Described, via)
+						.map(|p| {
+							let m = usize::try_from(p.units).expect("a listing's units fit");
+							let units = Searches {
 								first: searches.first * m,
 								expected: searches.expected.map(|e| e * m as f64),
 								at_most: searches.at_most * m,
-							}
+							};
+							(units, p.usd)
 						})
 						.map_err(|r| r.to_string()),
 				})
@@ -167,9 +169,10 @@ impl Buyer for Buys {
 			for ask in &asks {
 				// what was bought is answered, so asking it again would never end
 				ensure!(bought.insert(ask.key().to_string()), "placement asked again for {} once it was bought", ask.key());
-				self.buy(&cache, ask, Some(via), began)?;
+				let usd = self.buy(&cache, ask, Some(via), began)?;
 				told(Told::Answered {
 					tile: ask.node().expect("a study's listing is asked from a node").tile,
+					usd,
 				});
 			}
 		}
@@ -239,7 +242,7 @@ mod tests {
 		gmaps_scan::testing::fixture(&dir).unwrap();
 		let spent = r#"{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","metadata":{"consumer":"projects/457304112528","quota_limit":"SearchTextRequestPerDayPerProject","window_start_time":"1796716800","quota_limit_value":"100"}}]}}"#;
 		let at = gmaps_scan::testing::CENTER;
-		let serp = serde_json::json!({"status_code": 20000, "tasks": [{"status_code": 20000, "result": [{"items_count": 1, "items": [{
+		let serp = serde_json::json!({"status_code": 20000, "cost": 0.002, "tasks": [{"status_code": 20000, "cost": 0.002, "result": [{"items_count": 1, "items": [{
 			"type": "maps_search", "rank_group": 1, "place_id": "ChIJstub", "title": "Plomberie Stub", "latitude": at.lat, "longitude": at.lng,
 			"rating": {"value": 4.5, "votes_count": 10}, "category": "Plombier", "category_ids": ["plumber"], "work_hours": {"current_status": "open"},
 		}]}]}]});
@@ -315,7 +318,14 @@ mod tests {
 		let tried: Vec<(String, Option<Outcome>)> = buys.places_keys().unwrap().into_iter().map(|t| (t.name, t.last.map(|l| l.1))).collect();
 		let at_0 = Some(Outcome::Spent(spent.to_owned()));
 		assert_eq!(tried, [("a".to_owned(), at_0.clone()), ("b".to_owned(), at_0)], "each key asked in turn, and noted");
-		buys.run(&def, order(Via::DataForSeo), &mut |_| {}).unwrap();
+		let mut billed = Vec::new();
+		buys.run(&def, order(Via::DataForSeo), &mut |t| {
+			if let Told::Answered { usd, .. } = t {
+				billed.push(usd);
+			}
+		})
+		.unwrap();
+		assert!(!billed.is_empty() && billed.iter().all(|&u| u == 0.002), "each listing told as DataForSEO billed it: {billed:?}");
 		let built = gmaps_scan::load(&def).unwrap().build(&works().unwrap()).unwrap();
 		assert!(built.notice.is_none(), "{:?}", built.notice);
 		let pois = built.trade.expect("DataForSEO's listings found a competitor").pois;

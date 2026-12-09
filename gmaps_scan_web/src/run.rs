@@ -71,8 +71,8 @@ pub enum Outcome {
 pub enum Told {
 	/// A round of what the study lacks.
 	Round { tiles: Vec<Bbox> },
-	/// One listing of it answered.
-	Answered { tile: Bbox },
+	/// One listing of it answered, and the USD it cost.
+	Answered { tile: Bbox, usd: f64 },
 }
 
 /// Which of the answers held of a study a run asks again.
@@ -106,7 +106,8 @@ pub struct Priced {
 	pub via: Via,
 	/// What one unit is, plural: `Places requests`.
 	pub unit: String,
-	pub units: Result<Searches, String>,
+	/// In its units, and the most one listing comes to in USD.
+	pub units: Result<(Searches, f64), String>,
 }
 
 /// Each Places key a run may be billed on, in the order they are asked, as of when the panel opened.
@@ -217,7 +218,7 @@ pub fn Confirm(state: State, at: (Option<String>, String), again: Again, quote: 
 											prop:checked=move || state.via.get() == Some(via)
 											on:change=move |_| state.via.set(Some(via))
 										/>
-										{format!("{via}: {}", priced(&p))}
+										{format!("{via}: {}", priced(&p, searches))}
 									</label>
 								}
 							})
@@ -382,9 +383,13 @@ pub fn Pull(state: State) -> impl IntoView {
 		match state.pulling.get().filter(|(of, _)| Some(of) == at.as_ref()) {
 			Some((_, p)) => {
 				let (done, asked) = p.sum();
-				format!("{done}/{asked} listings")
+				view! {
+					{format!("{done}/{asked} listings")}
+					<span class="cost">{p.said()}</span>
+				}
+				.into_any()
 			}
-			None => "Pulling …".to_owned(),
+			None => "Pulling …".into_any(),
 		}
 	};
 	move || {
@@ -421,7 +426,7 @@ pub fn Pull(state: State) -> impl IntoView {
 								{move || busy("pull").then(|| view! { <span class="spin"></span> })}
 								{move || match busy("pull") {
 									true => progress(),
-									false => format!("Pull data ({n}+ listings)"),
+									false => format!("Pull data ({n}+ listings)").into_any(),
 								}}
 							</button>
 						}
@@ -475,8 +480,8 @@ pub fn Pull(state: State) -> impl IntoView {
 								{move || busy("refresh").then(|| view! { <span class="spin"></span> })}
 								{move || match (busy("refresh"), lacking) {
 									(true, _) => progress(),
-									(false, Some(n)) => format!("Refresh data, and pull the {n}+ lacking"),
-									(false, None) => "Refresh data".to_owned(),
+									(false, Some(n)) => format!("Refresh data, and pull the {n}+ lacking").into_any(),
+									(false, None) => "Refresh data".into_any(),
 								}}
 							</button>
 							{move || {
@@ -527,26 +532,62 @@ fn searched(s: Searches) -> String {
 	}
 }
 
-/// Of a quote, in one via's units.
-fn priced(p: &Priced) -> String {
+/// Of a quote of `searches`, in one via's units and in USD, at most what each listing can come to.
+fn priced(p: &Priced, searches: Searches) -> String {
 	match &p.units {
 		Err(why) => why.clone(),
-		Ok(s) => match s.expected {
-			Some(e) => format!("≈{e:.0} {}, up to {}", p.unit, s.at_most),
-			None => format!("{} {}, and whatever is behind them, up to {}", s.first, p.unit, s.at_most),
+		Ok((s, usd)) => match (s.expected, searches.expected) {
+			(Some(e), Some(l)) => format!("≈{e:.0} {} ≈ {}, up to {} = {}", p.unit, dollars(l * usd), s.at_most, dollars(searches.at_most as f64 * usd)),
+			_ => format!(
+				"{} {} = {}, and whatever is behind them, up to {} = {}",
+				s.first,
+				p.unit,
+				dollars(searches.first as f64 * usd),
+				s.at_most,
+				dollars(searches.at_most as f64 * usd)
+			),
 		},
 	}
 }
 
+fn dollars(usd: f64) -> String {
+	match usd {
+		u if u < 1. => format!("${u:.3}"),
+		u => format!("${u:.2}"),
+	}
+}
+
 /// A pull so far.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Progress {
 	/// Each tile asked of, and of its searches how many are asked and how many answered.
 	pub tiles: Vec<(Bbox, u32, u32)>,
+	/// USD spent.
+	pub usd: f64,
+	/// Listings the pull's quote expects in all; `None`: it knows only its first round.
+	pub expected: Option<f64>,
+	/// The most a listing comes to in USD: what one is reckoned at until one is answered.
+	pub listing_usd: f64,
+	/// Seconds it had run when last told.
+	pub secs: f64,
 }
 impl Progress {
 	#[cfg(feature = "ssr")]
-	pub(crate) fn hear(&mut self, told: Told) {
+	pub(crate) fn new(quote: Quote, via: gmaps_scan_core::Via) -> eyre::Result<Self> {
+		let p = quote.vias.into_iter().find(|p| p.via == via).ok_or_else(|| eyre::eyre!("{via} answers no pull here"))?;
+		let (_, listing_usd) = p.units.map_err(|why| eyre::eyre!(why))?;
+		Ok(Self {
+			tiles: Vec::new(),
+			usd: 0.,
+			expected: quote.searches.expected,
+			listing_usd,
+			secs: 0.,
+		})
+	}
+
+	#[cfg(feature = "ssr")]
+	pub(crate) fn hear(&mut self, told: Told, secs: f64) {
+		self.secs = secs;
 		match told {
 			Told::Round { tiles } =>
 				for at in tiles {
@@ -555,10 +596,11 @@ impl Progress {
 						None => self.tiles.push((at, 1, 0)),
 					}
 				},
-			Told::Answered { tile } => {
+			Told::Answered { tile, usd } => {
 				let n = self.tiles.iter_mut().find(|n| n.0 == tile).expect("a search answered is of a round told");
 				n.2 += 1;
 				assert!(n.2 <= n.1, "{tile:?} answered more searches than it was asked");
+				self.usd += usd;
 			}
 		}
 	}
@@ -566,5 +608,27 @@ impl Progress {
 	/// Searches answered, asked.
 	fn sum(&self) -> (u32, u32) {
 		self.tiles.iter().fold((0, 0), |(d, a), n| (d + n.2, a + n.1))
+	}
+
+	/// Spent, and what is left of what the quote expects, in USD and in time, each at the pace so far.
+	fn said(&self) -> String {
+		let (done, asked) = self.sum();
+		let left = self.expected.map_or(f64::from(asked), |e| e.max(f64::from(asked))) - f64::from(done);
+		let spent = format!("{} spent", dollars(self.usd));
+		match done {
+			0 => format!("{spent} · ≈{} to go", dollars(left * self.listing_usd)),
+			d => {
+				let d = f64::from(d);
+				format!("{spent} · ≈{}, {} to go", dollars(left * self.usd / d), took(left * self.secs / d))
+			}
+		}
+	}
+}
+
+fn took(secs: f64) -> String {
+	match secs {
+		s if s < 90. => format!("{s:.0} s"),
+		s if s < 90. * 60. => format!("{:.0} min", s / 60.),
+		s => format!("{:.1} h", s / 3600.),
 	}
 }

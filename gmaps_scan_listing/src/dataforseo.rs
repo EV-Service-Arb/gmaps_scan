@@ -27,6 +27,9 @@ const MAPS: &str = "/v3/serp/google/maps/live/advanced";
 const PROFILE: &str = "/v3/business_data/google/my_business_info/live";
 /// What a SERP task is read to and billed by.
 pub(crate) const HUNDRED: u8 = 100;
+/// A live task's list price in USD, as the recorded answers were billed.
+pub(crate) const SERP_USD: f64 = 0.002;
+pub(crate) const PROFILE_USD: f64 = 0.0054;
 /// Of a desktop SERP, in pixels about its coordinate at any zoom: east, west, north, south. Measured as
 /// the middle 90 % of a list's places (`recorded/dataforseo/desktop.json`), so the viewport holds it: the
 /// list panel covers the map's west.
@@ -50,8 +53,8 @@ pub(crate) struct Account {
 	auth: String,
 }
 impl Account {
-	/// `listing` read to the hundred at or past `depth`, and the tasks that cost.
-	pub(crate) async fn listing(&self, listing: &Listing, depth: u8) -> Result<(Listed, u32), Refused> {
+	/// `listing` read to the hundred at or past `depth`, and the USD it was billed.
+	pub(crate) async fn listing(&self, listing: &Listing, depth: u8) -> Result<(Listed, f64), Refused> {
 		let to = depth.div_ceil(HUNDRED) * HUNDRED;
 		let (at, zoom) = framed(listing.around)?;
 		let body = json!([{
@@ -62,12 +65,11 @@ impl Account {
 			"depth": to,
 		}]);
 		let answer = self.asked(MAPS, body).await?;
-		Ok((listed(&answer, listing.around, to)?, u32::from(to.div_ceil(HUNDRED))))
+		Ok((listed(&answer, listing.around, to)?, billed(&answer)?))
 	}
 
-	/// The Business Profile of `id`, found from where a listing named it.
-	/// An `Ask::Place`, found from where a listing named it.
-	pub(crate) async fn place(&self, ask: &Ask) -> Result<Place, Refused> {
+	/// An `Ask::Place`, found from where a listing named it, and the USD it was billed.
+	pub(crate) async fn place(&self, ask: &Ask) -> Result<(Place, f64), Refused> {
 		let Ask::Place { id, at, language } = ask else {
 			unreachable!("a place is asked of a place's ask")
 		};
@@ -76,7 +78,8 @@ impl Account {
 			None => format!("place_id:{id}"),
 		};
 		let body = json!([{ "keyword": keyword, "location_coordinate": format!("{:.7},{:.7}", at[0], at[1]), "language_code": language }]);
-		profiled(&self.asked(PROFILE, body).await?, id)
+		let answer = self.asked(PROFILE, body).await?;
+		Ok((profiled(&answer, id)?, billed(&answer)?))
 	}
 
 	/// The answer to `body` at `path`, once the request and its one task were both answered.
@@ -140,6 +143,13 @@ fn task(answer: &Value) -> Result<&Value, Refused> {
 		Some(40100..=40299) => Err(Refused::Run(format!("DataForSEO refused the account: {}", said(task)))),
 		_ => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
 	}
+}
+
+/// The USD an answer says it was billed.
+pub(crate) fn billed(answer: &Value) -> Result<f64, Refused> {
+	answer["cost"]
+		.as_f64()
+		.ok_or_else(|| Refused::Run(format!("DataForSEO's answer no longer states its cost: {}", answer["cost"])))
 }
 
 fn said(v: &Value) -> String {

@@ -135,9 +135,18 @@ impl Places {
 
 /// The field mask a request is sent with.
 #[derive(Clone, Copy)]
-enum Mask {
+pub(crate) enum Mask {
 	Listing(Fields),
 	Details,
+}
+
+/// A request's list price in USD by its mask's SKU, before Google's monthly free calls.
+pub(crate) fn usd(mask: Mask) -> f64 {
+	match mask {
+		Mask::Listing(Fields::Ids) => 0.,          // Text Search Essentials (IDs Only)
+		Mask::Listing(Fields::Described) => 0.035, // Text Search Enterprise
+		Mask::Details => 0.020,                    // Place Details Enterprise
+	}
 }
 
 /// What Places answered with `status`: its JSON, or what its refusal says.

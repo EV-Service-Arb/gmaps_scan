@@ -183,9 +183,22 @@ fn places_reads_pages_to_the_depth() {
 		fields: Fields::Ids,
 		node: None,
 	};
-	assert_eq!(crate::most(&ask(60), Via::Places), Ok(3));
+	assert_eq!(crate::most(&ask(60), Via::Places).map(|p| p.units), Ok(3));
 	assert!(matches!(crate::most(&ask(80), Via::Places), Err(Refused::Run(_))), "past what Places lists");
-	assert_eq!(crate::most(&ask(100), Via::DataForSeo), Ok(1), "a task reads a hundred");
+	assert_eq!(crate::most(&ask(100), Via::DataForSeo).map(|p| p.units), Ok(1), "a task reads a hundred");
+}
+
+/// What a task is priced at before it is bought is what DataForSEO billed it; its sandbox bills nothing.
+#[test]
+fn dataforseo_bills_its_list_price() {
+	for (path, usd) in [
+		("tile", dataforseo::SERP_USD),
+		("mobile", dataforseo::SERP_USD),
+		("profile", dataforseo::PROFILE_USD),
+		("profile_sandbox", 0.),
+	] {
+		assert_eq!(dataforseo::billed(&dataforseo(path)), Ok(usd), "{path}");
+	}
 }
 
 #[test]

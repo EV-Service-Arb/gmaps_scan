@@ -7,7 +7,7 @@ mod places;
 
 use std::fmt;
 
-use gmaps_scan_core::{Ask, Country, Key, Via};
+use gmaps_scan_core::{Ask, Country, Fields, Key, Via};
 pub use places::Spent;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -31,20 +31,23 @@ impl Listings {
 	/// billed on, a host's own choice of its keys.
 	pub async fn answer(&self, ask: &Ask, via: Via, key: Option<&str>) -> Result<Bought, Refused> {
 		most(ask, via)?;
-		let (answer, units) = match (ask, via) {
+		let (answer, usd) = match (ask, via) {
 			(Ask::Listing { listing, depth, fields, .. }, Via::Places) => {
-				let (l, units) = self.places()?.listing(key.ok_or_else(keyless)?, listing, *depth, *fields).await?;
-				(json(&l), units)
+				let (l, pages) = self.places()?.listing(key.ok_or_else(keyless)?, listing, *depth, *fields).await?;
+				(json(&l), f64::from(pages) * places::usd(places::Mask::Listing(*fields)))
 			}
 			(Ask::Listing { listing, depth, .. }, Via::DataForSeo) => {
-				let (l, units) = self.dataforseo()?.listing(listing, *depth).await?;
-				(json(&l), units)
+				let (l, usd) = self.dataforseo()?.listing(listing, *depth).await?;
+				(json(&l), usd)
 			}
-			(Ask::Place { .. }, Via::Places) => (json(&self.places()?.place(key.ok_or_else(keyless)?, ask).await?), 1),
-			(Ask::Place { .. }, Via::DataForSeo) => (json(&self.dataforseo()?.place(ask).await?), 1),
+			(Ask::Place { .. }, Via::Places) => (json(&self.places()?.place(key.ok_or_else(keyless)?, ask).await?), places::usd(places::Mask::Details)),
+			(Ask::Place { .. }, Via::DataForSeo) => {
+				let (p, usd) = self.dataforseo()?.place(ask).await?;
+				(json(&p), usd)
+			}
 			(Ask::Pack(_) | Ask::Keywords(_), _) => unreachable!("a pack or keyword data is no listing's to answer"),
 		};
-		Ok(Bought { answer, units })
+		Ok(Bought { answer, usd })
 	}
 
 	fn places(&self) -> Result<&places::Places, Refused> {
@@ -56,25 +59,39 @@ impl Listings {
 	}
 }
 
-/// An answer, and the units of whoever answered it that it spent: Places requests, DataForSEO tasks.
+/// An answer, and what it cost in USD: what DataForSEO says it billed; Places' list price for the requests it
+/// took, before Google's monthly free calls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bought {
 	pub answer: serde_json::Value,
-	pub units: u32,
+	pub usd: f64,
 }
 
-/// The most units `ask` can spend of `via`'s: what a quote is bounded by. A depth `via` cannot read is
-/// refused here, before anything is asked.
-pub fn most(ask: &Ask, via: Via) -> Result<u32, Refused> {
+/// The most an ask can spend of a via: its units, and their list price in USD.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Price {
+	pub units: u32,
+	pub usd: f64,
+}
+
+/// The most `ask` can spend of `via`: what a quote is bounded by. A depth `via` cannot read is refused here,
+/// before anything is asked.
+fn most(ask: &Ask, via: Via) -> Result<Price, Refused> {
 	match ask {
-		Ask::Listing { depth, .. } => listing_most(*depth, via),
-		Ask::Place { .. } => Ok(1),
+		Ask::Listing { depth, fields, .. } => listing_most(*depth, *fields, via),
+		Ask::Place { .. } => Ok(Price {
+			units: 1,
+			usd: match via {
+				Via::Places => places::usd(places::Mask::Details),
+				Via::DataForSeo => dataforseo::PROFILE_USD,
+			},
+		}),
 		Ask::Pack(_) | Ask::Keywords(_) => unreachable!("a pack or keyword data is no listing's to answer"),
 	}
 }
 
 /// [`most`] of a listing to `depth`, whatever it lists.
-pub fn listing_most(depth: u8, via: Via) -> Result<u32, Refused> {
+pub fn listing_most(depth: u8, fields: Fields, via: Via) -> Result<Price, Refused> {
 	Ok(match via {
 		Via::Places => {
 			let pages = depth.div_ceil(places::PAGE);
@@ -84,9 +101,18 @@ pub fn listing_most(depth: u8, via: Via) -> Result<u32, Refused> {
 					places::PAGE * places::PAGES
 				)));
 			}
-			u32::from(pages)
+			Price {
+				units: u32::from(pages),
+				usd: f64::from(pages) * places::usd(places::Mask::Listing(fields)),
+			}
 		}
-		Via::DataForSeo => u32::from(depth.div_ceil(dataforseo::HUNDRED)),
+		Via::DataForSeo => {
+			let tasks = depth.div_ceil(dataforseo::HUNDRED);
+			Price {
+				units: u32::from(tasks),
+				usd: f64::from(tasks) * dataforseo::SERP_USD,
+			}
+		}
 	})
 }
 

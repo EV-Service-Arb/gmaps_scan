@@ -120,7 +120,8 @@ pub struct State {
 	/// Which pin's card is open. `None` while a sweep is shown.
 	pub selected: RwSignal<Option<String>>,
 	pub pins: RwSignal<Vec<Pin>>,
-	pub banner: RwSignal<Option<String>>,
+	/// `Ok`: of something under way; `Err`: of what went wrong.
+	pub banner: RwSignal<Option<Result<String, String>>>,
 	/// Flips once `map_core` has a map instance and the overlay is on it.
 	#[cfg(feature = "hydrate")]
 	pub mounted: RwSignal<bool>,
@@ -274,7 +275,21 @@ pub fn MapView() -> impl IntoView {
 					view! { <crate::run::Confirm state=s at=at again=again quote=quote /> }
 				})
 		}}
-		{move || s.banner.get().map(|b| view! { <div id="banner">{b}</div> })}
+		{move || {
+			s.banner
+				.get()
+				.map(|b| {
+					let (wrong, text) = match b {
+						Ok(t) => (false, t),
+						Err(t) => (true, format!("⚠ {t}")),
+					};
+					view! {
+						<div id="banner" class:wrong=wrong>
+							{text}
+						</div>
+					}
+				})
+		}}
 
 		<div class="panel" id="ctl">
 			<h4>"Layer"</h4>
@@ -779,7 +794,7 @@ mod imp {
 			let tune = js_sys::JSON::parse(&serde_json::json!({ "tiers": tiers }).to_string()).expect("serde_json writes JSON");
 			overlay(|o| {
 				if let Err(e) = o.tune(tune) {
-					s.banner.set(Some(format!("⚠ {}", String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
+					s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
 				}
 			});
 		});
@@ -789,7 +804,7 @@ mod imp {
 			s.shown.track();
 			overlay(|o| {
 				if let Err(e) = o.heat(layer) {
-					s.banner.set(Some(format!("⚠ {}", String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
+					s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
 				}
 			});
 		});
@@ -825,7 +840,7 @@ mod imp {
 			s.mounted.track();
 			overlay(|o| {
 				if let Err(e) = o.reach(r.depth, r.precision, r.cut) {
-					s.banner.set(Some(format!("⚠ {}", String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
+					s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
 				}
 			});
 		});
@@ -842,7 +857,7 @@ mod imp {
 			});
 			overlay(|o| {
 				if let Err(e) = o.pulling(tiles) {
-					s.banner.set(Some(format!("⚠ {}", String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
+					s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
 				}
 			});
 		});
@@ -888,7 +903,7 @@ mod imp {
 	async fn boot(s: State) {
 		let served = match get::<Axes>("/studies.json").await {
 			Ok(d) => d,
-			Err(e) => return s.banner.set(Some(format!("⚠ what is served never arrived — {e}"))),
+			Err(e) => return s.banner.set(Some(Err(format!("what is served never arrived — {e}")))),
 		};
 		s.categories.set(served.categories);
 		s.locations.set(served.locations.into_iter().map(|l| (l.label, l.area)).collect());
@@ -905,7 +920,7 @@ mod imp {
 		match crate::tabs::load_keys().await {
 			Ok(Some(k)) => s.keys.set(k),
 			Ok(None) => {}
-			Err(e) => s.banner.set(Some(format!("⚠ keys — {e}"))),
+			Err(e) => s.banner.set(Some(Err(format!("keys — {e}")))),
 		}
 		s.picker.set(Some(Pool::Study));
 	}
@@ -924,7 +939,7 @@ mod imp {
 	async fn fetch(s: State, at: (Option<String>, String)) -> Option<Tab> {
 		// a pairing the server has not built yet reads the grid archive and every POI page, which is
 		// tens of seconds of nothing to look at
-		s.banner.set(Some(format!("building {} …", named(&at))));
+		s.banner.set(Some(Ok(format!("building {} …", named(&at)))));
 		let url = match &at.0 {
 			Some(t) => pair("payload", t, &at.1),
 			None => format!("/place/{}", js_sys::encode_uri_component(&at.1)),
@@ -953,7 +968,7 @@ mod imp {
 		let (json, model) = match built {
 			Ok(b) => b,
 			Err(e) => {
-				s.banner.set(Some(format!("⚠ {} — {e}", named(&at))));
+				s.banner.set(Some(Err(format!("{} — {e}", named(&at)))));
 				return None;
 			}
 		};
@@ -1001,7 +1016,7 @@ mod imp {
 		s.summary.set(Some(Summary::of(&t.model)));
 		s.shown.update(|n| *n += 1);
 		// a tab carries its own, so switching away from a refusal does not leave it over the next map
-		s.banner.set(t.model.payload.notice.as_ref().map(|n| format!("⚠ {}", n.text)));
+		s.banner.set(t.model.payload.notice.as_ref().map(|n| Err(n.text.clone())));
 		document().set_title(&t.model.payload.name);
 		if let Some(el) = host().filter(|_| s.mounted.get_untracked()) {
 			recenter_js(&el, t.model.payload.center[0], t.model.payload.center[1], t.model.payload.zoom);
@@ -1046,13 +1061,13 @@ mod imp {
 		}
 		wasm_bindgen_futures::spawn_local(async move {
 			let trade = at.0.clone().expect("a pull is offered only under a category");
-			s.banner.set(Some(format!("pricing {} …", named(&at))));
+			s.banner.set(Some(Ok(format!("pricing {} …", named(&at)))));
 			let reach = s.reach.get_untracked().expect("set at boot, before any study is open");
 			let quote = text(gloo_net::http::Request::post(&pair("quote", &trade, &at.1)).json(&(reach, again)))
 				.await
 				.and_then(|json| serde_json::from_str::<Quote>(&json).map_err(|e| format!("it did not parse — {e}")));
 			match quote {
-				Err(e) => s.banner.set(Some(format!("⚠ {} — {e}", named(&at)))),
+				Err(e) => s.banner.set(Some(Err(format!("{} — {e}", named(&at))))),
 				Ok(quote) => {
 					s.banner.set(None);
 					s.confirm.set(Some((at, again, quote)));
@@ -1066,7 +1081,7 @@ mod imp {
 		wasm_bindgen_futures::spawn_local(async move {
 			let trade = at.0.clone().expect("a pull is offered only under a category");
 			let via = s.via.get_untracked().expect("a run is offered once who answers it is chosen");
-			s.banner.set(Some(format!("running {}: bought of {via}, which takes minutes …", named(&at))));
+			s.banner.set(Some(Ok(format!("running {}: bought of {via}, which takes minutes …", named(&at)))));
 			s.running.set(true);
 			let heard = EventSource::new(&pair("pulling", &trade, &at.1)).expect("an EventSource of this page's own origin opens");
 			let on = {
@@ -1161,7 +1176,7 @@ mod imp {
 						.and_then(|j| serde_json::from_str::<String>(&j).map_err(|e| format!("it did not parse — {e}")));
 					let label = match made {
 						Ok(label) => label,
-						Err(e) => return s.banner.set(Some(format!("⚠ a new area — {e}"))),
+						Err(e) => return s.banner.set(Some(Err(format!("a new area — {e}")))),
 					};
 					s.locations.update(|v| v.push((label.clone(), area)));
 					label
@@ -1195,7 +1210,7 @@ mod imp {
 		let keys = s.keys.get_untracked();
 		leptos::task::spawn_local(async move {
 			if let Err(e) = crate::tabs::save_keys(keys).await {
-				s.banner.set(Some(format!("⚠ the key file was not written — {e}")));
+				s.banner.set(Some(Err(format!("the key file was not written — {e}"))));
 			}
 		});
 	}
@@ -1300,7 +1315,7 @@ mod imp {
 	/// callbacks read the live signals, so they outlive every tab switch.
 	async fn mount(s: State, model: &gmaps_scan_core::Model) -> bool {
 		let Some(el) = host() else {
-			s.banner.set(Some("⚠ the map host element is missing".to_owned()));
+			s.banner.set(Some(Err("the map host element is missing".to_owned())));
 			return false;
 		};
 		let on_pin = leak(Closure::<dyn Fn(String)>::new(move |id: String| s.open(&id)));
@@ -1317,7 +1332,7 @@ mod imp {
 		let (c, zoom) = (model.payload.center, model.payload.zoom);
 		let map = mount_js(el, c[0], c[1], zoom, &on_pin).await;
 		if let Some(msg) = map.as_string() {
-			s.banner.set(Some(msg));
+			s.banner.set(Some(Err(msg)));
 			return false;
 		}
 		OVERLAY.with(|o| assert!(o.set(Overlay::new(map, emit)).is_ok(), "mounted once"));

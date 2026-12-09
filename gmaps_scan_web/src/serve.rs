@@ -150,8 +150,11 @@ pub fn serve(
 					let mut slot = slot.lock_owned().await;
 					// the slot goes with it: a page that left does not stop a run
 					let payload = blocking(format!("running {}", def.name()), move || {
-						pulling.send_replace(Some(Progress::default()));
-						let ran = buyer.run(&def, order, &mut |t| pulling.send_modify(|p| p.as_mut().expect("set before the run").hear(t)));
+						pulling.send_replace(Some(Progress::new(buyer.quote(&def, order.reach, order.again)?, order.via)?));
+						let began = std::time::Instant::now();
+						let ran = buyer.run(&def, order, &mut |t| {
+							pulling.send_modify(|p| p.as_mut().expect("set before the run").hear(t, began.elapsed().as_secs_f64()))
+						});
 						pulling.send_replace(None);
 						// a run that failed kept what it bought before it did, so the map is of that either way
 						let (built, failed) = match (ran, gmaps_scan::load(&def).and_then(|s| s.build(&works()?))) {
