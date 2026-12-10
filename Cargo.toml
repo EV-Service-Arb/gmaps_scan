@@ -27,6 +27,9 @@ float_cmp = "allow"
 len_zero = "allow"
 if_not_else = "warn"
 integer_division = "warn"
+disallowed_methods = "deny"
+undocumented_unsafe_blocks = "warn"
+len_without_is_empty = "allow"
 
 [workspace.lints.rust]
 stable_features = "allow"
