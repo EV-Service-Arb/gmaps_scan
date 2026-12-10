@@ -25,7 +25,9 @@ what is lacking, its Refresh what is older than it says besides; each priced and
 served under `--spend-real-quota-i-am-human`. While a run goes on, the button pressed counts its listings,
 and the overlay badges each tile it asks of.
 
-A tab is one study's `Model` plus the controls as they stood when it was last left. Switching writes
+A tab is one study's `Model` plus the controls as they stood when it was last left. Which pairings
+are open, and which is active, the page keeps in its localStorage (the fixed port keeps the origin),
+and boot reopens them; the picker opens only on none. Switching writes
 the live signals into the tab being left and reads the next one into them. There is one
 `google.maps` instance and one `gmaps_scan_overlay::Overlay` on it for the page's
 whole life: a switch is the overlay shown the next payload.

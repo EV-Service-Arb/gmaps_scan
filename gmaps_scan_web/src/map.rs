@@ -723,7 +723,7 @@ mod imp {
 	use wasm_bindgen::{closure::WasmClosure, prelude::*};
 	use web_sys::EventSource;
 
-	use super::{State, Tab};
+	use super::{At, State, Tab};
 	use crate::{
 		pins::Pin,
 		run::{Again, Order, Progress, Quote},
@@ -775,11 +775,30 @@ mod imp {
 	}
 
 	pub fn wire(s: State) {
+		let reopened = RwSignal::new(false);
 		Effect::new(move |ran: Option<()>| {
 			if ran.is_some() {
 				return;
 			}
-			leptos::task::spawn_local(async move { boot(s).await });
+			leptos::task::spawn_local(async move {
+				boot(s).await;
+				reopened.set(true);
+			});
+		});
+
+		// what was open is written only once it has been reopened, so a page closed midway loses nothing
+		Effect::new(move |_| {
+			let open = Open {
+				tabs: s.tabs.with(|v| v.iter().map(|t| t.at.clone()).collect()),
+				active: s.tabs.with(|v| Some(v.get(s.active.get())?.at.clone())),
+			};
+			if !reopened.get() {
+				return;
+			}
+			let json = serde_json::to_string(&open).expect("labels serialise");
+			if let Err(e) = storage().and_then(|st| st.set_item(OPEN, &json).map_err(|e| format!("{e:?}"))) {
+				s.banner.set(Some(Err(format!("the open tabs were not kept — {e}"))));
+			}
 		});
 
 		let on_key = leak(Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| key(s, &ev)));
@@ -922,7 +941,58 @@ mod imp {
 			Ok(None) => {}
 			Err(e) => s.banner.set(Some(Err(format!("keys — {e}")))),
 		}
-		s.picker.set(Some(Pool::Study));
+		let kept = storage()
+			.and_then(|st| st.get_item(OPEN).map_err(|e| format!("{e:?}")))
+			.and_then(|j| j.map(|j| serde_json::from_str::<Open>(&j).map_err(|e| format!("it did not parse — {e}"))).transpose());
+		match kept {
+			Ok(Some(open)) if !open.tabs.is_empty() => reopen(s, open).await,
+			Ok(_) => s.picker.set(Some(Pool::Study)),
+			Err(e) => {
+				s.banner.set(Some(Err(format!("the tabs left open last time — {e}"))));
+				s.picker.set(Some(Pool::Study));
+			}
+		}
+	}
+
+	/// Under this page's origin, which the fixed port keeps across restarts.
+	const OPEN: &str = "gmaps_scan.open";
+
+	/// The tabs open, by their pairings, as last left.
+	#[derive(serde::Deserialize, serde::Serialize)]
+	struct Open {
+		tabs: Vec<At>,
+		active: Option<At>,
+	}
+
+	fn storage() -> Result<web_sys::Storage, String> {
+		window()
+			.local_storage()
+			.map_err(|e| format!("{e:?}"))?
+			.ok_or_else(|| "this browser keeps no localStorage".to_owned())
+	}
+
+	/// Every tab left open, built at once; one no longer served is named in the banner and left closed.
+	async fn reopen(s: State, open: Open) {
+		s.banner.set(Some(Ok(format!("reopening {} tabs …", open.tabs.len()))));
+		let answers = futures_util::future::join_all(open.tabs.iter().map(|at| text(gloo_net::http::Request::get(&source(at)).build()))).await;
+		let mut lost = Vec::new();
+		for (at, answer) in open.tabs.into_iter().zip(answers) {
+			match built(s, at, answer) {
+				Some(tab) =>
+					if add(s, tab).await.is_none() {
+						return;
+					},
+				None => lost.extend(s.banner.get_untracked().and_then(Result::err)),
+			}
+		}
+		match open.active.and_then(|at| s.tabs.with_untracked(|v| v.iter().position(|t| t.at == at))) {
+			Some(i) => adopt(s, i),
+			None if s.tabs.with_untracked(Vec::is_empty) => s.picker.set(Some(Pool::Study)),
+			None => adopt(s, 0),
+		}
+		if !lost.is_empty() {
+			s.banner.set(Some(Err(lost.join("; "))));
+		}
 	}
 
 	/// Open a study's tab. Mounts the map on the first one.
@@ -940,11 +1010,15 @@ mod imp {
 		// a pairing the server has not built yet reads the grid archive and every POI page, which is
 		// tens of seconds of nothing to look at
 		s.banner.set(Some(Ok(format!("building {} …", named(&at)))));
-		let url = match &at.0 {
+		let answer = text(gloo_net::http::Request::get(&source(&at)).build()).await;
+		built(s, at, answer)
+	}
+
+	fn source(at: &At) -> String {
+		match &at.0 {
 			Some(t) => pair("payload", t, &at.1),
 			None => format!("/place/{}", js_sys::encode_uri_component(&at.1)),
-		};
-		built(s, at, text(gloo_net::http::Request::get(&url).build()).await)
+		}
 	}
 
 	fn named((trade, location): &(Option<String>, String)) -> String {

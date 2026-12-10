@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["ssr"]
 hydrate = [
     "dep:console_error_panic_hook",
+    "dep:futures-util",
     "dep:gloo-net",
     "dep:js-sys",
     "dep:wasm-bindgen",
@@ -46,7 +47,7 @@ axum = { workspace = true, optional = true }
 console_error_panic_hook = { workspace = true, optional = true }
 ev_lib = { workspace = true, features = ["uikit_leptos"] }
 eyre = { workspace = true, optional = true }
-futures-util = { workspace = true, optional = true }
+futures-util = { workspace = true, features = ["alloc"], optional = true }
 gloo-net = { workspace = true, optional = true }
 gmaps_scan = { workspace = true, optional = true }
 gmaps_scan_core.workspace = true
