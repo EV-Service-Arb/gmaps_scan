@@ -223,7 +223,7 @@ export function dots(s, json) {
 				<b>${esc(c.name)}</b><br>${esc(c.addr)}<br>
 				<span style="color:#555">${esc(c.kind)} · ${esc(c.tier)}</span><br>
 				★ ${c.rating ?? '–'} (${c.n_rev} reviews)${c.tel ? '<br>' + esc(c.tel) : ''}
-				${c.web ? `<br><a href="${esc(c.web)}" target="_blank" rel="noreferrer">website</a>` : ''}
+				<br><a href="${esc(c.gmaps)}" target="_blank" rel="noreferrer">Google profile</a>${c.web ? ` · <a href="${esc(c.web)}" target="_blank" rel="noreferrer">website</a>` : ''}
 				<table style="margin-top:4px;font-size:12px;border-collapse:collapse"><tr><td colspan="2" style="color:#555">weight ${esc(c.w)}, by search</td></tr>${searches}</table></div>`);
 			s.iw.open(s.map, m);
 			if (s.onPoi) s.onPoi(i);

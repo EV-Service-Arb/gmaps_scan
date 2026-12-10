@@ -209,7 +209,10 @@ pub fn dots(t: Traded, sel: &Selection, color: impl Fn(&PoiOut) -> String) -> St
 			serde_json::json!({
 				"lat": p.poi.lat, "lng": p.poi.lng, "name": p.poi.name, "addr": p.poi.addr,
 				"kind": kind, "tier": p.poi.tier, "rating": p.poi.rating, "n_rev": p.poi.n_rev,
-				"web": p.poi.web, "tel": p.poi.tel, "big": ti == 0, "scale": scale, "show": t.counts(sel, i),
+				"web": p.poi.web, "gmaps": match p.poi.id.strip_prefix("cid:") {
+					Some(cid) => format!("https://maps.google.com/?cid={cid}"),
+					None => format!("https://www.google.com/maps/place/?q=place_id:{}", p.poi.id),
+				}, "tel": p.poi.tel, "big": ti == 0, "scale": scale, "show": t.counts(sel, i),
 				"w": fmt(w), "searches": searches, "color": color(p),
 			})
 		})
