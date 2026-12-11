@@ -42,6 +42,7 @@ select{background:#2a2f38;color:#e8e8ea;border:1px solid #3a4150;border-radius:5
 .row,.cat{display:flex;gap:8px;align-items:center;margin-top:5px}
 .older{justify-content:space-between}.older input{width:64px;background:#2a2f38;color:inherit;border:1px solid #3a4150;border-radius:5px;padding:3px 5px;font:inherit}
 .older input[aria-invalid=true]{border-color:#ff7b7b}
+.cat.more{cursor:pointer;user-select:none;color:#8a96a8;font-size:12px}.cat.more:hover{color:#b8c8e8}
 .row input{margin:0}.row label,.cat label{margin:0;color:#dfe4ea;font-size:12px}
 :where(.panel) button{width:100%;margin-top:9px;background:#2f6df6;color:#fff;border:0;border-radius:5px;
        padding:7px;font-size:12px;cursor:pointer}

@@ -260,6 +260,7 @@ pub fn MapView() -> impl IntoView {
 	let traded = move || s.summary.with(|l| l.as_ref().is_some_and(|l| l.trade.is_some()));
 	let show_queries = RwSignal::new(false);
 	let show_categories = RwSignal::new(true);
+	let all_categories = RwSignal::new(false);
 	let show_ages = RwSignal::new(false);
 
 	view! {
@@ -386,7 +387,7 @@ pub fn MapView() -> impl IntoView {
 			{move || {
 				let (summary, tiers) = (s.summary.get(), s.tiers.get());
 				let trade = summary?.trade?;
-				let rows: Vec<_> = trade
+				let mut rows: Vec<_> = trade
 					.categories
 					.into_iter()
 					.filter_map(|c| {
@@ -408,6 +409,20 @@ pub fn MapView() -> impl IntoView {
 							})
 					})
 					.collect();
+				let all = all_categories.get();
+				let more = (rows.len() > 16)
+					.then(|| {
+						let label = match all {
+							true => "show less".to_owned(),
+							false => format!("… show {} more", rows.len() - 16),
+						};
+						rows.truncate(if all { rows.len() } else { 16 });
+						view! {
+							<div class="cat more" on:click=move |_| all_categories.update(|v| *v = !*v)>
+								{label}
+							</div>
+						}
+					});
 				let open = show_categories.get();
 				(!rows.is_empty())
 					.then(|| {
@@ -416,7 +431,7 @@ pub fn MapView() -> impl IntoView {
 								{if open { "▾ " } else { "▸ " }}
 								"Google categories"
 							</h4>
-							{open.then_some(rows)}
+							{open.then_some((rows, more))}
 						}
 					})
 			}}
