@@ -70,6 +70,9 @@ enum Cmd {
 		/// Run a study without asking first what it buys, and let the panel pull and refresh one
 		#[arg(long)]
 		spend_real_quota_i_am_human: bool,
+		/// The first page opened starts with no tabs, instead of reopening those left open last time
+		#[arg(long)]
+		clean: bool,
 	},
 	/// Rank a business at every point of a grid around it, for a few terms: what the scan holds since
 	/// its run began, and with `--buy` what it lacks bought of `--via` (a Maps pack scan's packs of
@@ -163,6 +166,7 @@ fn main() -> Result<()> {
 			site,
 			open,
 			spend_real_quota_i_am_human: certain,
+			clean,
 		} => {
 			let key = cfg.maps_key.ok_or_else(|| eyre::eyre!("the GUI draws on Google Maps, and settings carry no `maps_key`"))?;
 			let studied = studied(&work.path().join("studies"))?;
@@ -189,6 +193,7 @@ fn main() -> Result<()> {
 				old,
 				reach,
 				open,
+				clean,
 			)
 		}
 		Cmd::Scan { setup, buy, via, out } => {

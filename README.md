@@ -81,6 +81,7 @@ nix run .#dev                # every location under every category the work dir 
 nix run .#dev -- -c gcid:plumber
 nix run .#dev -- --spend-real-quota-i-am-human # the panel pulls what is lacking, refreshes what is old, asking nothing first
 nix run .#dev -- --open      # in the browser: closing it there ends the server, ^C closes it there
+nix run .#dev -- --clean     # the first page starts with no tabs, instead of reopening those left open
 nix run .#help
 ```
 

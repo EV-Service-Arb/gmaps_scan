@@ -776,13 +776,17 @@ mod imp {
 
 	pub fn wire(s: State) {
 		let reopened = RwSignal::new(false);
+		// left open last time and not reopened this time: kept until one opens, so a server that went away mid-boot costs no tab
+		let unopened = StoredValue::new(Vec::<At>::new());
 		Effect::new(move |ran: Option<()>| {
 			if ran.is_some() {
 				return;
 			}
 			leptos::task::spawn_local(async move {
-				boot(s).await;
-				reopened.set(true);
+				if let Some(lost) = boot(s).await {
+					unopened.set_value(lost);
+					reopened.set(true);
+				}
 			});
 		});
 
@@ -795,6 +799,11 @@ mod imp {
 			if !reopened.get() {
 				return;
 			}
+			unopened.update_value(|u| u.retain(|at| !open.tabs.contains(at)));
+			let open = Open {
+				tabs: open.tabs.into_iter().chain(unopened.get_value()).collect(),
+				..open
+			};
 			let json = serde_json::to_string(&open).expect("labels serialise");
 			if let Err(e) = storage().and_then(|st| st.set_item(OPEN, &json).map_err(|e| format!("{e:?}"))) {
 				s.banner.set(Some(Err(format!("the open tabs were not kept — {e}"))));
@@ -910,6 +919,8 @@ mod imp {
 		old: String,
 		reach: gmaps_scan_core::Reach,
 		vias: Vec<gmaps_scan_core::Via>,
+		/// What was left open last time is not reopened, and the tabs opened now replace it.
+		clean: bool,
 	}
 
 	#[derive(serde::Deserialize)]
@@ -918,11 +929,15 @@ mod imp {
 		area: gmaps_scan_core::Area,
 	}
 
-	/// The axes and the saved keys; the first study is picked the way every later one is.
-	async fn boot(s: State) {
+	/// The axes and the saved keys; the first study is picked the way every later one is. The tabs left
+	/// open last time that did not reopen, or none where what was left open was never read.
+	async fn boot(s: State) -> Option<Vec<At>> {
 		let served = match get::<Axes>("/studies.json").await {
 			Ok(d) => d,
-			Err(e) => return s.banner.set(Some(Err(format!("what is served never arrived — {e}")))),
+			Err(e) => {
+				s.banner.set(Some(Err(format!("what is served never arrived — {e}"))));
+				return None;
+			}
 		};
 		s.categories.set(served.categories);
 		s.locations.set(served.locations.into_iter().map(|l| (l.label, l.area)).collect());
@@ -945,11 +960,15 @@ mod imp {
 			.and_then(|st| st.get_item(OPEN).map_err(|e| format!("{e:?}")))
 			.and_then(|j| j.map(|j| serde_json::from_str::<Open>(&j).map_err(|e| format!("it did not parse — {e}"))).transpose());
 		match kept {
-			Ok(Some(open)) if !open.tabs.is_empty() => reopen(s, open).await,
-			Ok(_) => s.picker.set(Some(Pool::Study)),
+			Ok(Some(open)) if !open.tabs.is_empty() && !served.clean => Some(reopen(s, open).await),
+			Ok(_) => {
+				s.picker.set(Some(Pool::Study));
+				Some(Vec::new())
+			}
 			Err(e) => {
 				s.banner.set(Some(Err(format!("the tabs left open last time — {e}"))));
 				s.picker.set(Some(Pool::Study));
+				None
 			}
 		}
 	}
@@ -971,18 +990,22 @@ mod imp {
 			.ok_or_else(|| "this browser keeps no localStorage".to_owned())
 	}
 
-	/// Every tab left open, built at once; one no longer served is named in the banner and left closed.
-	async fn reopen(s: State, open: Open) {
+	/// Every tab left open, built at once; one that did not build is named in the banner and returned.
+	async fn reopen(s: State, open: Open) -> Vec<At> {
 		s.banner.set(Some(Ok(format!("reopening {} tabs …", open.tabs.len()))));
 		let answers = futures_util::future::join_all(open.tabs.iter().map(|at| text(gloo_net::http::Request::get(&source(at)).build()))).await;
-		let mut lost = Vec::new();
-		for (at, answer) in open.tabs.into_iter().zip(answers) {
-			match built(s, at, answer) {
+		let (mut lost, mut why) = (Vec::new(), Vec::new());
+		let mut left = open.tabs.into_iter().zip(answers);
+		while let Some((at, answer)) = left.next() {
+			match built(s, at.clone(), answer) {
 				Some(tab) =>
 					if add(s, tab).await.is_none() {
-						return;
+						return lost.into_iter().chain(left.map(|(at, _)| at)).collect();
 					},
-				None => lost.extend(s.banner.get_untracked().and_then(Result::err)),
+				None => {
+					why.extend(s.banner.get_untracked().and_then(Result::err));
+					lost.push(at);
+				}
 			}
 		}
 		match open.active.and_then(|at| s.tabs.with_untracked(|v| v.iter().position(|t| t.at == at))) {
@@ -990,9 +1013,10 @@ mod imp {
 			None if s.tabs.with_untracked(Vec::is_empty) => s.picker.set(Some(Pool::Study)),
 			None => adopt(s, 0),
 		}
-		if !lost.is_empty() {
-			s.banner.set(Some(Err(lost.join("; "))));
+		if !why.is_empty() {
+			s.banner.set(Some(Err(format!("{} — kept for next time", why.join("; ")))));
 		}
+		lost
 	}
 
 	/// Open a study's tab. Mounts the map on the first one.

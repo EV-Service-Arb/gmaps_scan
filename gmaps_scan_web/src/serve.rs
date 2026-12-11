@@ -66,6 +66,7 @@ pub fn serve(
 	old: Timeframe,
 	reach: Reach,
 	open: bool,
+	clean: bool,
 ) -> Result<()> {
 	let pkg = site.join("pkg");
 	let built = pkg.join("gmaps_scan_web.js");
@@ -87,6 +88,8 @@ pub fn serve(
 	let pool: Shared = Arc::new(RwLock::new(pool));
 	let ours = [format!("http://{addr}"), format!("http://localhost:{}", addr.port())];
 	let vias = buyer.vias();
+	// the first page to ask starts clean, and a reload after it reopens what that one left open
+	let clean = Arc::new(std::sync::atomic::AtomicBool::new(clean));
 	let axes = {
 		let pool = pool.clone();
 		move || {
@@ -101,6 +104,7 @@ pub fn serve(
 					"old": old,
 					"reach": reach,
 					"vias": vias,
+					"clean": clean.swap(false, std::sync::atomic::Ordering::Relaxed),
 				})
 				.to_string(),
 			)

@@ -118,7 +118,7 @@
           name = "help";
           text = ''
             cat <<'EOF'
-            nix run .#dev -- [-c <category>] [-o | --open] [--spend-real-quota-i-am-human]
+            nix run .#dev -- [-c <category>] [-o | --open] [--spend-real-quota-i-am-human] [--clean]
                                             the GUI on localhost:${toString SA_PORTS}: every area the work dir's
                                             studies are over, under every category they carry, or on its own;
                                             category and location are picked side by side, `t` opens another
@@ -126,7 +126,7 @@
                                             Google Places, confirmed first unless --spend-real-quota-i-am-human,
                                             with which the panel pulls what is lacking and refreshes what is old.
                                             --open: in the default browser; closing it there ends the server,
-                                            ^C closes it there
+                                            ^C closes it there. The tabs left open reopen, unless --clean
             nix run .#misc <country> <tally>  which towns in a country to write a study about at all:
                                             pool | building | parcel per --per column, --floor to skip hamlets
             nix run .#help                  this
