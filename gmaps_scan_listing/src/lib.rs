@@ -31,23 +31,23 @@ impl Listings {
 	/// billed on, a host's own choice of its keys.
 	pub async fn answer(&self, ask: &Ask, via: Via, key: Option<&str>) -> Result<Bought, Refused> {
 		most(ask, via)?;
-		let (answer, usd) = match (ask, via) {
+		let (answer, units, usd) = match (ask, via) {
 			(Ask::Listing { listing, depth, fields, .. }, Via::Places) => {
 				let (l, pages) = self.places()?.listing(key.ok_or_else(keyless)?, listing, *depth, *fields).await?;
-				(json(&l), f64::from(pages) * places::usd(places::Mask::Listing(*fields)))
+				(json(&l), pages, f64::from(pages) * places::usd(places::Mask::Listing(*fields)))
 			}
 			(Ask::Listing { listing, depth, .. }, Via::DataForSeo) => {
 				let (l, usd) = self.dataforseo()?.listing(listing, *depth).await?;
-				(json(&l), usd)
+				(json(&l), u32::from(depth.div_ceil(dataforseo::HUNDRED)), usd) // shortcut: tasks asked, not those DataForSEO billed; take its count if it ever stops early
 			}
-			(Ask::Place { .. }, Via::Places) => (json(&self.places()?.place(key.ok_or_else(keyless)?, ask).await?), places::usd(places::Mask::Details)),
+			(Ask::Place { .. }, Via::Places) => (json(&self.places()?.place(key.ok_or_else(keyless)?, ask).await?), 1, places::usd(places::Mask::Details)),
 			(Ask::Place { .. }, Via::DataForSeo) => {
 				let (p, usd) = self.dataforseo()?.place(ask).await?;
-				(json(&p), usd)
+				(json(&p), 1, usd)
 			}
 			(Ask::Pack(_) | Ask::Keywords(_), _) => unreachable!("a pack or keyword data is no listing's to answer"),
 		};
-		Ok(Bought { answer, usd })
+		Ok(Bought { answer, units, usd })
 	}
 
 	fn places(&self) -> Result<&places::Places, Refused> {
@@ -64,6 +64,7 @@ impl Listings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bought {
 	pub answer: serde_json::Value,
+	pub units: u32,
 	pub usd: f64,
 }
 
@@ -163,7 +164,7 @@ pub fn rekeyed_listing(body: &str, pages: &[&serde_json::Value], country: Countr
 
 /// The most `ask` can spend of `via`: what a quote is bounded by. A depth `via` cannot read is refused here,
 /// before anything is asked.
-fn most(ask: &Ask, via: Via) -> Result<Price, Refused> {
+pub fn most(ask: &Ask, via: Via) -> Result<Price, Refused> {
 	match ask {
 		Ask::Listing { depth, fields, .. } => listing_most(*depth, *fields, via),
 		Ask::Place { .. } => Ok(Price {
