@@ -7,6 +7,8 @@ use eyre::{Result, bail, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+type Vertex = (u64, u64);
+
 /// A commune as the commune list draws it.
 #[derive(Clone, Debug)]
 pub struct Commune {
@@ -100,8 +102,6 @@ pub fn postal(places: &[String], demand: Option<&[f64]>, communes: &[Commune]) -
 	})
 }
 
-type Vertex = (u64, u64);
-
 /// The outline of rings that tile without overlap and share their borders vertex for vertex, as the
 /// commune list's do: an edge two rings share is inside, every other one is on the outline. A border
 /// drawn twice with other vertices is not seen, and stays a line inside.
@@ -133,15 +133,12 @@ fn union<'a>(rings: impl Iterator<Item = &'a Vec<[f64; 2]>>) -> Result<Vec<Vec<[
 		while !next[&start].is_empty() {
 			let mut ring = vec![point(start)];
 			let mut at = start;
-			loop {
+			while ring.len() == 1 || at != start {
 				let to = next.get_mut(&at).expect("an edge's ends are keys").pop().expect("closed rings leave every vertex an even degree");
 				let back = next.get_mut(&to).expect("an edge's ends are keys");
 				back.swap_remove(back.iter().position(|v| *v == at).expect("each edge is kept both ways"));
 				ring.push(point(to));
 				at = to;
-				if at == start {
-					break;
-				}
 			}
 			out.push(ring);
 		}

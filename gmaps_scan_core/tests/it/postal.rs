@@ -59,7 +59,8 @@ fn a_code_is_the_union_of_its_communes_and_their_demand() {
 	} else {
 		(&thirty.rings[1], &thirty.rings[0])
 	};
-	assert!(area(outer) > 0. && area(hole) < 0., "the hole wound against its outline");
+	assert!(area(outer) > 0., "the hole wound against its outline");
+	assert!(area(hole) < 0., "the hole wound against its outline");
 
 	assert_eq!((got.unplaced.communes.as_slice(), got.unplaced.demand), (&["gone".to_owned()][..], Some(7.)));
 }

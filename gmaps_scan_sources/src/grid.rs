@@ -265,6 +265,41 @@ pub fn place_at(source: GridSource, vintage: u16, at: [f64; 2], work: &Work) -> 
 	Ok(code.to_owned())
 }
 
+/// The communes `places` name and every commune filed under one of their postal codes, by department,
+/// as the commune list draws them; Paris', Lyon's and Marseille's arrondissements in place of the
+/// three, when a place is one.
+pub fn postal_communes(places: &BTreeSet<String>, work: &Work) -> Result<Vec<Commune>> {
+	let depts: BTreeSet<&str> = places.iter().map(|c| &c[..2]).collect();
+	let mut communes = Vec::new();
+	for d in &depts {
+		communes.extend(
+			outlined(
+				&format!("https://geo.api.gouv.fr/departements/{d}/communes?fields=code,nom,codesPostaux,contour&format=json"),
+				&format!("postal_{d}.json"),
+				work,
+			)?
+			.into_iter()
+			.map(|(c, _)| c),
+		);
+	}
+	// asked for only when a place went unfound without it, as `commune_names` asks
+	if places.iter().any(|p| !communes.iter().any(|c: &Commune| &c.code == p)) {
+		let arm = outlined(
+			"https://geo.api.gouv.fr/communes?type=arrondissement-municipal&fields=code,nom,codesPostaux,contour,codeParent&format=json",
+			"postal_arrondissements.json",
+			work,
+		)?;
+		let arm: Vec<(Commune, String)> = arm
+			.into_iter()
+			.map(|(c, parent)| Ok((c, parent.ok_or_else(|| eyre::eyre!("an arrondissement without its codeParent"))?)))
+			.collect::<Result<_>>()?;
+		let split: BTreeSet<&str> = arm.iter().map(|(_, p)| p.as_str()).collect();
+		communes.retain(|c| !split.contains(c.code.as_str()));
+		communes.extend(arm.iter().filter(|(c, _)| depts.contains(&c.code[..2])).map(|(c, _)| c.clone()));
+	}
+	Ok(communes)
+}
+
 /// Where commune `place`'s town hall stands, [lat, lon], as the commune list places it.
 pub(crate) fn town_hall(source: GridSource, place: &str, work: &Work) -> Result<[f64; 2]> {
 	ensure!(source == GridSource::InseeFilosofi200m, "the {source:?} grid names no commune a town hall is of");
@@ -526,41 +561,6 @@ struct Archive {
 	/// `place_col` holds codes of the places a city can be.
 	codes: bool,
 	crs: Crs,
-}
-
-/// The communes `places` name and every commune filed under one of their postal codes, by department,
-/// as the commune list draws them; Paris', Lyon's and Marseille's arrondissements in place of the
-/// three, when a place is one.
-pub fn postal_communes(places: &BTreeSet<String>, work: &Work) -> Result<Vec<Commune>> {
-	let depts: BTreeSet<&str> = places.iter().map(|c| &c[..2]).collect();
-	let mut communes = Vec::new();
-	for d in &depts {
-		communes.extend(
-			outlined(
-				&format!("https://geo.api.gouv.fr/departements/{d}/communes?fields=code,nom,codesPostaux,contour&format=json"),
-				&format!("postal_{d}.json"),
-				work,
-			)?
-			.into_iter()
-			.map(|(c, _)| c),
-		);
-	}
-	// asked for only when a place went unfound without it, as `commune_names` asks
-	if places.iter().any(|p| !communes.iter().any(|c: &Commune| &c.code == p)) {
-		let arm = outlined(
-			"https://geo.api.gouv.fr/communes?type=arrondissement-municipal&fields=code,nom,codesPostaux,contour,codeParent&format=json",
-			"postal_arrondissements.json",
-			work,
-		)?;
-		let arm: Vec<(Commune, String)> = arm
-			.into_iter()
-			.map(|(c, parent)| Ok((c, parent.ok_or_else(|| eyre::eyre!("an arrondissement without its codeParent"))?)))
-			.collect::<Result<_>>()?;
-		let split: BTreeSet<&str> = arm.iter().map(|(_, p)| p.as_str()).collect();
-		communes.retain(|c| !split.contains(c.code.as_str()));
-		communes.extend(arm.iter().filter(|(c, _)| depts.contains(&c.code[..2])).map(|(c, _)| c.clone()));
-	}
-	Ok(communes)
 }
 
 /// The commune list at `url`, cached as `cache`: each one and its `codeParent`, when asked.
