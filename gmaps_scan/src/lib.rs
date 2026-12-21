@@ -12,6 +12,7 @@ use gmaps_scan_core::{
 	grid::Bbox,
 	model::CUTOFF,
 	payload,
+	postal::Postal,
 	rank::{self, Biz, Feats, Rank, Shop},
 };
 pub use gmaps_scan_sources::{Answered, Held, Ranking, Work, scan};
@@ -162,6 +163,22 @@ impl Study {
 			competitors: inv.pois,
 			excluded: inv.excluded,
 		})
+	}
+
+	/// The postal codes its cells' communes are filed under: each one's communes, outline, and the
+	/// demand its cells put in them. France's alone: no other grid here names a commune.
+	pub fn postal(&self, work: &Work) -> Result<Postal> {
+		ensure!(
+			self.grid.source == GridSource::InseeFilosofi200m,
+			"{} is on the {:?} grid, which files no cell under a postal code",
+			self.name,
+			self.grid.source
+		);
+		let s = self.sampled(work)?;
+		let cells = self.cells(&s.nodes, work)?;
+		let places: Vec<String> = cells.grid.cells.iter().map(|c| c.code.clone()).collect();
+		let communes = grid::postal_communes(&places.iter().cloned().collect(), work)?;
+		gmaps_scan_core::postal::postal(&places, cells.demand.as_deref(), &communes)
 	}
 
 	/// Out of what is held: a study whose searches are not all there opens on what is, and its notice

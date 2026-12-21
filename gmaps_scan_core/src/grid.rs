@@ -89,6 +89,8 @@ pub struct Cell {
 	pub id: String,
 	/// Human label from the source's own administrative column; "" when it publishes none.
 	pub place: String,
+	/// The code that column names it by.
+	pub code: String,
 	pub ring: [[f64; 2]; 4],
 	/// Modelled rather than observed, where the source says so.
 	pub imputed: bool,

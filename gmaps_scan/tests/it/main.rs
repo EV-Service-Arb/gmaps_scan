@@ -1,6 +1,7 @@
 mod clermont;
 mod harvest;
 mod lattice;
+mod postal;
 mod pull;
 mod scan;
 

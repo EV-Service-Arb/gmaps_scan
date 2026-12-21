@@ -12,6 +12,7 @@ use eyre::{Result, WrapErr, bail, ensure};
 use gmaps_scan_core::{
 	Crs, Reproject,
 	grid::{Bbox, Cell, CellId, Grid},
+	postal::Commune,
 };
 use indexmap::IndexMap;
 use schemars::JsonSchema;
@@ -490,9 +491,11 @@ fn collect(a: &Archive, proj: &Reproject, header: &[String], rows: &[csv::String
 			},
 			None => false,
 		};
+		let code = row[i_place].split(',').next().unwrap_or_default().to_owned();
 		let cell = Cell {
 			id: id.to_owned(),
-			place: row[i_place].split(',').next().unwrap_or_default().to_owned(),
+			place: code.clone(),
+			code,
 			ring: CellId::parse(id)?.ring(proj)?,
 			imputed,
 		};
@@ -523,6 +526,77 @@ struct Archive {
 	/// `place_col` holds codes of the places a city can be.
 	codes: bool,
 	crs: Crs,
+}
+
+/// The communes `places` name and every commune filed under one of their postal codes, by department,
+/// as the commune list draws them; Paris', Lyon's and Marseille's arrondissements in place of the
+/// three, when a place is one.
+pub fn postal_communes(places: &BTreeSet<String>, work: &Work) -> Result<Vec<Commune>> {
+	let depts: BTreeSet<&str> = places.iter().map(|c| &c[..2]).collect();
+	let mut communes = Vec::new();
+	for d in &depts {
+		communes.extend(
+			outlined(
+				&format!("https://geo.api.gouv.fr/departements/{d}/communes?fields=code,nom,codesPostaux,contour&format=json"),
+				&format!("postal_{d}.json"),
+				work,
+			)?
+			.into_iter()
+			.map(|(c, _)| c),
+		);
+	}
+	// asked for only when a place went unfound without it, as `commune_names` asks
+	if places.iter().any(|p| !communes.iter().any(|c: &Commune| &c.code == p)) {
+		let arm = outlined(
+			"https://geo.api.gouv.fr/communes?type=arrondissement-municipal&fields=code,nom,codesPostaux,contour,codeParent&format=json",
+			"postal_arrondissements.json",
+			work,
+		)?;
+		let arm: Vec<(Commune, String)> = arm
+			.into_iter()
+			.map(|(c, parent)| Ok((c, parent.ok_or_else(|| eyre::eyre!("an arrondissement without its codeParent"))?)))
+			.collect::<Result<_>>()?;
+		let split: BTreeSet<&str> = arm.iter().map(|(_, p)| p.as_str()).collect();
+		communes.retain(|c| !split.contains(c.code.as_str()));
+		communes.extend(arm.iter().filter(|(c, _)| depts.contains(&c.code[..2])).map(|(c, _)| c.clone()));
+	}
+	Ok(communes)
+}
+
+/// The commune list at `url`, cached as `cache`: each one and its `codeParent`, when asked.
+fn outlined(url: &str, cache: &str, work: &Work) -> Result<Vec<(Commune, Option<String>)>> {
+	let (list, at) = work.cached_get(url, cache)?;
+	work.record(Kind::Communes, at);
+	list.as_array()
+		.ok_or_else(|| eyre::eyre!("{url} did not return an array"))?
+		.iter()
+		.map(|c| {
+			let bad = || {
+				eyre::eyre!(
+					"{url} returned a commune without code, nom, codesPostaux and a contour: {}",
+					&c.to_string()[..c.to_string().len().min(300)]
+				)
+			};
+			let (Some(code), Some(nom), Some(postal)) = (c["code"].as_str(), c["nom"].as_str(), c["codesPostaux"].as_array()) else {
+				return Err(bad());
+			};
+			let postal_codes = postal.iter().map(|p| p.as_str().map(str::to_owned).ok_or_else(bad)).collect::<Result<_>>()?;
+			let polygons: Vec<Vec<Vec<[f64; 2]>>> = match c["contour"]["type"].as_str() {
+				Some("Polygon") => vec![serde_json::from_value(c["contour"]["coordinates"].clone())?],
+				Some("MultiPolygon") => serde_json::from_value(c["contour"]["coordinates"].clone())?,
+				_ => return Err(bad()),
+			};
+			Ok((
+				Commune {
+					code: code.to_owned(),
+					name: nom.to_owned(),
+					postal_codes,
+					rings: polygons.into_iter().flatten().collect(),
+				},
+				c["codeParent"].as_str().map(str::to_owned),
+			))
+		})
+		.collect()
 }
 
 /// INSEE's `lcog_geo` is a commune code. The map wants the name. Every code asked for comes back,

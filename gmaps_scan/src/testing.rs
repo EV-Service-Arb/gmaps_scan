@@ -21,5 +21,6 @@ pub fn fixture(dir: &Path) -> Result<()> {
 	z.write_all(include_bytes!("testing/carreaux_200m_met.csv"))?;
 	z.finish()?;
 	std::fs::write(data.join("communes_63.json"), include_str!("testing/communes_63.json"))?;
+	std::fs::write(data.join("postal_63.json"), include_str!("testing/postal_63.json"))?;
 	Ok(())
 }

@@ -209,6 +209,16 @@ The CLI's areas are those of the definitions every `asks` and `build` keeps unde
 `studies/<id>.json`. Its name is its bytes' SHA-256, which tells a definition of another
 format, whole and named as passed over, from a corrupt one, an error.
 
+## Postal codes
+
+France files each commune under one or more postal codes and publishes no outline of a code.
+`Study::postal` files a study's cells by their commune's codes: a code is drawn as the union of every
+commune the commune list (geo.api.gouv.fr, a public archive under the work dir) files under it, their
+shared edges cancelled — exact because that list's neighbours share their borders vertex for vertex —
+and holds the demand its cells put in them, a commune's shared equally among its codes. A cell whose
+commune the list no longer holds (a merger since the grid's vintage) is said unplaced, never guessed
+into a code.
+
 ## Scans
 
 A scan is a `scan::Setup`: the business followed (none for "this area", which ranks rivals alone), the

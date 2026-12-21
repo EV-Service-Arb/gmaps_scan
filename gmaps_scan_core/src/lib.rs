@@ -9,6 +9,7 @@ pub mod keywords;
 pub mod model;
 pub mod pack;
 pub mod payload;
+pub mod postal;
 pub mod proj;
 pub mod rank;
 pub mod scan;

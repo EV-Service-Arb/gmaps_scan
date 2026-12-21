@@ -139,6 +139,7 @@ pub(crate) fn load(year: u16, bbox: Bbox, work: &Work) -> Result<Grid> {
 			Cell {
 				id: id.to_string(),
 				place: counties[&cell.county.1].0.clone(),
+				code: cell.county.1.clone(),
 				ring: id.ring(&proj)?,
 				imputed: cell.estimated,
 			},
