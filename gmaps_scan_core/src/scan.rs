@@ -19,8 +19,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	DEPTH_STEP, Invalid, LatLng, MAX_DEPTH, Place,
+	Around, Ask, DEPTH_STEP, Fields, Invalid, LatLng, Listing, MAX_DEPTH, Place,
 	definition::{depth, ensure, language, sha256},
+	pack::PackAt,
 };
 
 /// Of [`Shape::Square`]'s side.
@@ -158,6 +159,31 @@ impl Setup {
 			first,
 			expected: None,
 			at_most: first,
+		}
+	}
+
+	/// What `term` (by [`Setup::terms`]' index) from `at` asks: a cell's ask, whose key is what it is held under.
+	pub fn ask(&self, term: usize, at: [f64; 2]) -> Ask {
+		let term = self.terms[term].clone();
+		match &self.source {
+			Source::Listing => Ask::Listing {
+				listing: Listing {
+					term,
+					around: Around::Near { at, radius_m: self.reach_m() },
+					language: self.language.clone(),
+				},
+				depth: self.depth,
+				fields: Fields::Ids,
+				node: None,
+			},
+			Source::MapsPack { zoom, device } => Ask::Pack(PackAt {
+				term,
+				at,
+				zoom: *zoom,
+				device: *device,
+				language: self.language.clone(),
+				depth: self.depth,
+			}),
 		}
 	}
 

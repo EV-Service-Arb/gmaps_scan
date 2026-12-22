@@ -14,8 +14,8 @@ use std::{collections::BTreeMap, time::UNIX_EPOCH};
 
 use eyre::{Result, WrapErr};
 use gmaps_scan_core::{
-	Around, Ask, Fields, Key, Listee, Listing, Place,
-	pack::{Pack, PackAt},
+	Ask, Key, Listee, Place,
+	pack::Pack,
 	scan::{Answer, Cells, Read, Setup, Source},
 };
 
@@ -92,9 +92,9 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>, BTreeMap<Str
 			described.insert(place.id.clone(), (place, at));
 		}
 	};
-	for (t, term) in setup.terms.iter().enumerate() {
+	for t in 0..setup.terms.len() {
 		for p in setup.on() {
-			let ask = ask(setup, term, points[p].at);
+			let ask = setup.ask(t, points[p].at);
 			let held = match &ask {
 				Ask::Pack(_) => work
 					.answer(&ask.key())?
@@ -126,30 +126,6 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>, BTreeMap<Str
 		}
 	}
 	Ok((cells, lacking, described))
-}
-
-/// What `term` from `at` asks.
-fn ask(setup: &Setup, term: &str, at: [f64; 2]) -> Ask {
-	match &setup.source {
-		Source::Listing => Ask::Listing {
-			listing: Listing {
-				term: term.to_owned(),
-				around: Around::Near { at, radius_m: setup.reach_m() },
-				language: setup.language.clone(),
-			},
-			depth: setup.depth,
-			fields: Fields::Ids,
-			node: None,
-		},
-		Source::MapsPack { zoom, device } => Ask::Pack(PackAt {
-			term: term.to_owned(),
-			at,
-			zoom: *zoom,
-			device: *device,
-			language: setup.language.clone(),
-			depth: setup.depth,
-		}),
-	}
 }
 
 /// Every place the answers name, to the depth, each with the first point it is named at.
