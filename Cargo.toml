@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "gmaps_scan",
+    "gmaps_scan_ai",
     "gmaps_scan_cli",
     "gmaps_scan_core",
     "gmaps_scan_dataforseo",
@@ -76,6 +77,7 @@ tokio = { version = "1.54.1", features = ["macros", "net", "process", "rt-multi-
 toml = "1.2.1"
 # core's types in the overlay's .d.ts
 tsify = "0.5.8"
+unicode-normalization = "0.1.25"
 ureq = "3.5.2"
 # the CLI's own settings, and `Timeframe` for the ages, the GUI's server included. `_sources` and the page are
 # handed resolved durations, so the library and the wasm build stay clear of it.

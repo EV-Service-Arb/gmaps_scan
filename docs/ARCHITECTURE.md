@@ -53,6 +53,7 @@ documents, never to the code.
    ┌───────┴──────────────────────────┴──────┐
    │ gmaps_scan_cli                          │   ┌─────────────────────────────────────────┐
    │   view · scan · fit · strength · misc   │──▶│ gmaps_scan_listing · _pack · _keywords  │
+   │                                         │   │   · _ai, on _dataforseo's account       │
    │   Held: its queries cache (sqlite)      │   │   each answers its family of core asks, │
    │   run: a pull of a Via into it          │   │   of the providers its host's Config    │
    └───────┬─────────────────────────────────┘   │   alone names                           │
@@ -233,8 +234,13 @@ the point stands for, of the Via a run names: ids only, as the probe asks, so a 
 answers as it does the probe's. Its ordering is a listing's, not the local pack (What a map like this
 cannot know). `MapsPack` asks Maps' own listing centred on the point, at a zoom and
 device: its organic order, ads left out, one ask to the depth, each place described in it,
-so it asks no details. Scans of two sources are never read as one; `Read::agreement` measures how far
-they agree on one grid (Spearman's ρ per term).
+so it asks no details. `Answers` asks an AI engine each term as a searcher's prompt (`core::ai`) and reads
+who its answer names, in order, as the cell's ordering: so every figure keeps its meaning (found in is named
+in, SoLV named among the first three), and `Answer.cited` keeps the sources it gives. An engine that takes no
+point is asked of a country, from a setup of one point (`Shape::Rings { rings: 0 }`). Who it names is read
+for the target and the setup's rivals, by name and site, and for whom the engine itself names; anyone else
+is in no order (`core::ai`'s doc says what that misreads). Scans of two sources are never read as one;
+`Read::agreement` measures how far they agree on one grid (Spearman's ρ per term).
 
 **The Maps pack is asked of whoever the host attached, and nothing here can tell who.** `MapsPack`
 asks a `core::pack::PackAt` — the term, the point, the zoom, the device, the language, the depth:
@@ -243,7 +249,9 @@ order, ads left out, Places' ids else `cid:`. `gmaps_scan_pack` answers it, from
 headless Chromium of its own reading Maps (its own profile and proxy, one ask at a time); its host's
 `Config` is the one place either is named, and none is assumed. Keyword data — what Google Ads relates to
 some keywords, and their monthly volumes — is no Maps data: `gmaps_scan_keywords` answers a
-`core::keywords::Ask` for a host that asks it, of the same shape and sharing nothing with the pack. Its refusals are two: `Ask` (this ask alone, asked again on a resume) and `Run`
+`core::keywords::Ask` for a host that asks it, of the same shape and sharing nothing with the pack, and
+`gmaps_scan_ai` a `core::ai::Ask`; `gmaps_scan_dataforseo` is the one DataForSEO account all of them ask
+on. Their refusals are `core::ask::Refused`'s two: `Ask` (this ask alone, asked again on a resume) and `Run`
 (nothing more until a person fixes it: an account, a balance, Google's walls, the browser). An answer is
 held under its ask, so a host switching source invalidates and duplicates nothing it holds; what was held
 under a source's own request is rekeyed once, when its cache opens (a pack's; keyword data asked at a point is

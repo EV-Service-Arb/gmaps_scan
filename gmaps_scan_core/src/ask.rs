@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Node, grid::Bbox, keywords, pack::PackAt};
+use crate::{Node, ai, grid::Bbox, keywords, pack::PackAt};
 
 /// A depth is read in these: a listing's page, and the step of Maps' own list.
 pub const DEPTH_STEP: u8 = 20;
@@ -35,6 +35,8 @@ pub enum Ask {
 	Pack(PackAt),
 	/// Keyword data, of whoever the host attached.
 	Keywords(keywords::Ask),
+	/// An AI engine's answer, of whoever the host attached.
+	Answer(ai::Ask),
 }
 impl Ask {
 	/// What its answer is held under.
@@ -44,13 +46,14 @@ impl Ask {
 			Self::Place { id, .. } => Key::Place { id: id.clone() },
 			Self::Pack(a) => Key::Pack(a.clone()),
 			Self::Keywords(a) => Key::Keywords(a.clone()),
+			Self::Answer(a) => Key::Answer(a.clone()),
 		}
 	}
 
 	pub fn node(&self) -> Option<Node> {
 		match self {
 			Self::Listing { node, .. } => *node,
-			Self::Place { .. } | Self::Pack(_) | Self::Keywords(_) => None,
+			Self::Place { .. } | Self::Pack(_) | Self::Keywords(_) | Self::Answer(_) => None,
 		}
 	}
 }
@@ -65,6 +68,7 @@ pub enum Key {
 	Place { id: String },
 	Pack(PackAt),
 	Keywords(keywords::Ask),
+	Answer(ai::Ask),
 }
 
 /// Google's list for a term about an area.

@@ -46,7 +46,7 @@ impl Listings {
 				let (p, usd) = dataforseo::place(self.dataforseo()?, ask).await?;
 				(json(&p), 1, usd)
 			}
-			(Ask::Pack(_) | Ask::Keywords(_), _) => unreachable!("a pack or keyword data is no listing's to answer"),
+			(Ask::Pack(_) | Ask::Keywords(_) | Ask::Answer(_), _) => unreachable!("a pack, keyword data or an AI answer is no listing's to answer"),
 		};
 		Ok(Bought { answer, units, usd })
 	}
@@ -166,7 +166,7 @@ pub fn most(ask: &Ask, via: Via) -> Result<Price, Refused> {
 				Via::DataForSeo => dataforseo::PROFILE_USD,
 			},
 		}),
-		Ask::Pack(_) | Ask::Keywords(_) => unreachable!("a pack or keyword data is no listing's to answer"),
+		Ask::Pack(_) | Ask::Keywords(_) | Ask::Answer(_) => unreachable!("a pack, keyword data or an AI answer is no listing's to answer"),
 	}
 }
 impl fmt::Display for Refused {

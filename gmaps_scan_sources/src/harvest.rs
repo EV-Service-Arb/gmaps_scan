@@ -46,7 +46,7 @@ pub fn held(work: &Work) -> Result<Harvest> {
 				}
 			}
 			Key::Place { id } => describe(serde_json::from_value(a.answer).wrap_err_with(|| format!("the place held as {id} is not one"))?, a.at),
-			Key::Pack(_) | Key::Keywords(_) => {}
+			Key::Pack(_) | Key::Keywords(_) | Key::Answer(_) => {}
 		}
 	}
 	let shops = described

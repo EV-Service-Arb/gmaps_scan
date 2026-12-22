@@ -7,6 +7,7 @@
 //!          │       listing names that nothing describes ─▶ the host buys them
 //!          └─ again, until none is lacking
 //! Maps pack ─ asks ─ each point's pack per term, to its depth, each place described in it
+//! answers ─ asks ─ each point's answer per term (a country engine's one point), read for who it names
 //! ```
 //!
 //! [`Held`]: crate::Held
@@ -15,6 +16,7 @@ use std::{collections::BTreeMap, time::UNIX_EPOCH};
 use eyre::{Result, WrapErr};
 use gmaps_scan_core::{
 	Ask, Key, Listee, Place,
+	ai::Said,
 	pack::Pack,
 	scan::{Answer, Cells, Read, Setup, Source},
 };
@@ -27,7 +29,7 @@ use crate::{
 /// What a run of `setup` buys next.
 pub fn asks(setup: &Setup, work: &Work) -> Result<Vec<Lacking>> {
 	let (cells, mut lacking, described) = walk(setup, work)?;
-	if let Source::MapsPack { .. } = setup.source {
+	if let Source::MapsPack { .. } | Source::Answers { .. } = setup.source {
 		return Ok(lacking);
 	}
 	for (id, at) in named(setup, &cells) {
@@ -61,7 +63,10 @@ pub fn read(setup: &Setup, work: &Work) -> Result<Read> {
 	let (cells, _, described) = walk(setup, work)?;
 	Ok(Read {
 		setup: setup.clone(),
-		places: places(setup, &cells, described, work)?,
+		places: match setup.source {
+			Source::Answers { .. } => Vec::new(), // an answer describes no place; who it names is the setup's
+			Source::Listing | Source::MapsPack { .. } => places(setup, &cells, described, work)?,
+		},
 		cells,
 	})
 }
@@ -85,6 +90,7 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>, BTreeMap<Str
 	let points = setup.points();
 	let mut lacking = Vec::new();
 	let mut cells = vec![vec![None; points.len()]; setup.terms.len()];
+	let tracked = setup.tracked();
 	let mut described: BTreeMap<String, (Place, u64)> = BTreeMap::new();
 	let mut describe = |place: Place, at: u64| match described.get(&place.id) {
 		Some((_, then)) if *then >= at => {}
@@ -101,15 +107,23 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>, BTreeMap<Str
 					.filter(|(_, at)| work.fresh(*at))
 					.map(|(answer, at)| -> Result<_> {
 						let pack: Pack = serde_json::from_value(answer).wrap_err("a Maps pack held is not one")?;
-						Ok((pack.places.into_iter().map(Listee::Place).collect::<Vec<_>>(), at))
+						Ok((pack.places.into_iter().map(Listee::Place).collect::<Vec<_>>(), Vec::new(), at))
 					})
 					.transpose()?,
 				Ask::Listing { listing, depth, fields, .. } => poi::Read::of(work, &Key::Listing(listing.clone()), Kind::Ordering)?
 					.filter(|r| r.fresh && covers(&r.listed, *depth, *fields))
-					.map(|r| (r.listed.places, r.at)),
-				Ask::Place { .. } | Ask::Keywords(_) => unreachable!("a cell asks a listing or a pack"),
+					.map(|r| (r.listed.places, Vec::new(), r.at)),
+				Ask::Answer(a) => work
+					.answer(&ask.key())?
+					.filter(|(_, at)| work.fresh(*at))
+					.map(|(answer, at)| -> Result<_> {
+						let said: Said = serde_json::from_value(answer).wrap_err("an AI answer held is not one")?;
+						Ok((said.order(&a.prompt, &tracked).into_iter().map(Listee::Id).collect::<Vec<_>>(), said.cited, at))
+					})
+					.transpose()?,
+				Ask::Place { .. } | Ask::Keywords(_) => unreachable!("a cell asks a listing, a pack or an answer"),
 			};
-			let Some((listees, at)) = held else {
+			let Some((listees, cited, at)) = held else {
 				lacking.push(Lacking { ask, cell: Some((t, p)) });
 				continue;
 			};
@@ -117,6 +131,7 @@ fn walk(setup: &Setup, work: &Work) -> Result<(Cells, Vec<Lacking>, BTreeMap<Str
 			cells[t][p] = Some(Answer {
 				ids: listees.iter().map(|l| l.id().to_owned()).collect(),
 				fetched_s,
+				cited,
 			});
 			for l in listees.into_iter().take(usize::from(setup.depth)) {
 				if let Listee::Place(place) = l {

@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gmaps_scan::{Work, scan, testing};
 use gmaps_scan_core::{
 	Area, Around, Ask, Country, Fields, Listing, Place, Sampling,
+	ai::{self, Engine, Said, Tracked},
 	pack::{Pack, PackAt},
 	scan::{Answer, Device, Incomparable, Rank, Read, Setup, Shape, Source, Target, Verdict},
 };
@@ -18,6 +19,7 @@ fn setup(depth: u8) -> Setup {
 			place_id: "me".into(),
 			name: "Plomberie Moi".into(),
 			at: testing::CENTER,
+			site: None,
 		}),
 		terms: vec!["plombier".into(), "fuite d'eau".into()],
 		shape: Shape::Square { side: 3 },
@@ -138,6 +140,7 @@ fn a_scan_figures_as_documented() {
 		Some(gmaps_scan_core::scan::Answer {
 			ids: ids.iter().map(|s| (*s).to_owned()).collect(),
 			fetched_s: 1_800_000_000,
+			cited: Vec::new(),
 		})
 	};
 	cells[0][0] = answer(&["x", "me"]);
@@ -291,7 +294,11 @@ fn two_sources_agree_as_spearman_over_the_points_both_answered() {
 		for (p, r) in ranks.iter().enumerate() {
 			let mut ids: Vec<String> = (1..*r).map(|i| format!("x{i}")).collect();
 			ids.push("me".into());
-			cells[0][p] = Some(Answer { ids, fetched_s: 1_800_000_000 });
+			cells[0][p] = Some(Answer {
+				ids,
+				fetched_s: 1_800_000_000,
+				cited: Vec::new(),
+			});
 		}
 		Read {
 			setup: s,
@@ -330,6 +337,7 @@ fn a_scan_says_who_outranks_its_target_where() {
 		Some(Answer {
 			ids: ids.iter().map(|s| (*s).to_owned()).collect(),
 			fetched_s: 1_800_000_000,
+			cited: Vec::new(),
 		})
 	};
 	cells[0][0] = answer(&["x", "me"]);
@@ -359,4 +367,68 @@ fn a_scan_says_who_outranks_its_target_where() {
 	let nearer = above[0].nearer_m.expect("both points held");
 	assert!((nearer - (2. * 500f64.hypot(500.) - 1000.) / 3.).abs() < 1., "{nearer}");
 	assert_eq!(above[1].nearer_m, None, "y's point is not held");
+}
+
+/// An answers scan asks each term of the engine, at the point where it takes one and else of its country
+/// from a setup of one point, and reads who each answer names in order and what it cites.
+#[test]
+fn an_answers_scan_reads_who_each_answer_names() {
+	let (dir, held) = (Dir::new("scan_answers"), Answers::default());
+	let rival = Tracked {
+		id: "rival".into(),
+		name: "Rival & Fils SARL".into(),
+		site: Some("https://rival.fr".into()),
+	};
+	let answers = |engine: Engine, shape: Shape| Setup {
+		target: Some(Target {
+			site: Some("plomberie-moi.fr".into()),
+			..setup(20).target.unwrap()
+		}),
+		terms: vec!["plombier".into()],
+		shape,
+		off: Vec::new(),
+		source: Source::Answers {
+			engine,
+			rivals: vec![rival.clone()],
+		},
+		..setup(20)
+	};
+	let chat = Engine::ChatGpt { country: "FR".into() };
+	assert!(answers(chat.clone(), Shape::Square { side: 3 }).check().is_err(), "a country engine on a grid");
+	let s = answers(chat.clone(), Shape::Rings { rings: 0 });
+	let now = SystemTime::now();
+	let first = asks(&s, &work(&dir, &held, now));
+	assert_eq!(
+		first,
+		[Ask::Answer(ai::Ask {
+			engine: chat,
+			prompt: "plombier".into(),
+			language: "fr".into(),
+			at: None,
+		})]
+	);
+	let said = Said {
+		text: "1. **Rival et Fils** — rapide. 2. [Plomberie Moi](https://www.plomberie-moi.fr/) 3. Autre Plombier".into(),
+		named: vec![ai::Named {
+			name: "Autre Plombier".into(),
+			urls: Vec::new(),
+		}],
+		cited: vec!["https://www.plomberie-moi.fr/".into(), "https://pagesjaunes.fr/x".into()],
+	};
+	held.answer(&first[0], serde_json::to_value(&said).unwrap(), now);
+	assert_eq!(asks(&s, &work(&dir, &held, now)), []);
+	let read = scan::read(&s, &work(&dir, &held, now)).unwrap();
+	let cell = read.cells[0][0].as_ref().unwrap();
+	assert_eq!(cell.ids, ["rival", "me", "named:Autre Plombier"]);
+	assert_eq!(read.rank("me", 0, 0), Some(Rank::At(2)));
+	assert_eq!(read.label("named:Autre Plombier").as_deref(), Some("Autre Plombier"));
+	assert_eq!(read.label("rival").as_deref(), Some("Rival & Fils SARL"));
+	assert_eq!((read.cited_in("me", &[0]), read.cited_in("rival", &[0])), (Some(1), Some(0)));
+	assert_eq!(read.sources(&[0]).iter().map(|c| c.host.as_str()).collect::<Vec<_>>(), ["pagesjaunes.fr", "plomberie-moi.fr"]);
+
+	let s = answers(Engine::AiMode, Shape::Square { side: 3 });
+	let lacking = asks(&s, &work(&dir, &held, now));
+	assert_eq!(lacking.len(), 9);
+	let Ask::Answer(a) = &lacking[4] else { panic!("{:?}", lacking[4]) };
+	assert_eq!(a.at, Some(s.points()[4].at));
 }

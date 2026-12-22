@@ -19,19 +19,21 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	Around, Ask, DEPTH_STEP, Fields, Invalid, LatLng, Listing, MAX_DEPTH, Place,
+	Around, Ask, DEPTH_STEP, Fields, Invalid, LatLng, Listing, MAX_DEPTH, Place, ai,
 	definition::{depth, ensure, language, sha256},
 	pack::PackAt,
 };
 
 /// Of [`Shape::Square`]'s side.
 pub const MAX_SIDE: u8 = 15;
-/// Of [`Shape::Rings`]: 1 + 3k(k + 1) points, 169 at 7.
+/// Of [`Shape::Rings`]: 1 + 3k(k + 1) points, 169 at 7, the centre alone at 0.
 pub const MAX_RINGS: u8 = 7;
 pub const MIN_SPACING_M: u32 = 100;
 pub const MAX_SPACING_M: u32 = 20_000;
 /// Of [`Setup::terms`].
 pub const MAX_TERMS: usize = 10;
+/// Of [`Source::Answers`]' rivals.
+pub const MAX_RIVALS: usize = 10;
 
 /// Judgment, not measurement: a quadrant whose ATRP is at most this is held…
 pub const HELD_ATRP: f64 = 3.;
@@ -56,7 +58,8 @@ pub struct Setup {
 	/// ISO 639-1, as the terms are written.
 	pub language: String,
 	pub shape: Shape,
-	/// Between neighbouring points: along a row, or from one ring to the next.
+	/// Between neighbouring points: along a row, or from one ring to the next. A one-point setup names one too, as
+	/// the area its point stands for: the field stays whatever the shape, so a setup's id does not move.
 	pub spacing_m: u32,
 	/// The grid's middle point.
 	pub center: LatLng,
@@ -78,7 +81,7 @@ impl Setup {
 		}
 		match self.shape {
 			Shape::Square { side } => ensure(side % 2 == 1 && (3..=MAX_SIDE).contains(&side), format!("a square of side {side} is not odd, 3 to {MAX_SIDE}"))?,
-			Shape::Rings { rings } => ensure((1..=MAX_RINGS).contains(&rings), format!("{rings} rings are not 1 to {MAX_RINGS}"))?,
+			Shape::Rings { rings } => ensure(rings <= MAX_RINGS, format!("{rings} rings are more than {MAX_RINGS}"))?,
 		}
 		ensure(
 			(MIN_SPACING_M..=MAX_SPACING_M).contains(&self.spacing_m),
@@ -87,6 +90,7 @@ impl Setup {
 		self.center.check()?;
 		if let Some(t) = &self.target {
 			ensure(!t.place_id.is_empty() && !t.name.trim().is_empty(), format!("target {t:?} names no place"))?;
+			ensure(t.site.as_deref().is_none_or(|s| !s.trim().is_empty()), format!("target {t:?} names an empty site"))?;
 			t.at.check()?;
 		}
 		let n = self.n();
@@ -101,6 +105,25 @@ impl Setup {
 		match &self.source {
 			Source::Listing => Ok(()),
 			Source::MapsPack { zoom, .. } => ensure((3..=21).contains(zoom), format!("a zoom of {zoom} is not 3 to 21")),
+			Source::Answers { engine, rivals } => {
+				if let ai::Engine::ChatGpt { country } | ai::Engine::Perplexity { country } = engine {
+					ensure(
+						country.len() == 2 && country.bytes().all(|b| b.is_ascii_uppercase()),
+						format!("{country:?} is not a country's two-letter code"),
+					)?;
+					ensure(n == 1, format!("{engine:?} is asked of a country, not a point: a grid of {n} would ask it {n} times alike"))?;
+				}
+				ensure(rivals.len() <= MAX_RIVALS, format!("{} rivals: an answer is read for at most {MAX_RIVALS}", rivals.len()))?;
+				for (i, r) in rivals.iter().enumerate() {
+					ensure(!r.id.is_empty() && !r.name.trim().is_empty(), format!("rival {r:?} names no place"))?;
+					ensure(r.site.as_deref().is_none_or(|s| !s.trim().is_empty()), format!("rival {r:?} names an empty site"))?;
+					ensure(
+						!rivals[..i].iter().any(|o| o.id == r.id) && self.target.as_ref().is_none_or(|t| t.place_id != r.id),
+						format!("rival {r:?} is read for twice"),
+					)?;
+				}
+				Ok(())
+			}
 		}
 	}
 
@@ -184,7 +207,30 @@ impl Setup {
 				language: self.language.clone(),
 				depth: self.depth,
 			}),
+			Source::Answers { engine, .. } => Ask::Answer(ai::Ask {
+				engine: engine.clone(),
+				prompt: term,
+				language: self.language.clone(),
+				at: engine.at_point().then_some(at),
+			}),
 		}
+	}
+
+	/// Who an answer is read for: the target, then [`Source::Answers`]' rivals.
+	pub fn tracked(&self) -> Vec<ai::Tracked> {
+		let rivals = match &self.source {
+			Source::Answers { rivals, .. } => rivals.as_slice(),
+			Source::Listing | Source::MapsPack { .. } => &[],
+		};
+		self.target
+			.iter()
+			.map(|t| ai::Tracked {
+				id: t.place_id.clone(),
+				name: t.name.clone(),
+				site: t.site.clone(),
+			})
+			.chain(rivals.iter().cloned())
+			.collect()
 	}
 
 	/// The area a point stands for, as a circle's radius: what a listing from it reaches about.
@@ -223,6 +269,9 @@ pub struct Target {
 	pub place_id: String,
 	pub name: String,
 	pub at: LatLng,
+	/// Its website, where an AI answer is read for it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub site: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -246,6 +295,10 @@ pub enum Source {
 	/// Maps' own listing centred on the point at `zoom` on `device`, ads left out
 	/// ([`crate::pack::PackAt`]), of whoever the host attached.
 	MapsPack { zoom: u8, device: Device },
+	/// An AI engine's answer to each term as a searcher's prompt ([`crate::ai`]): who it names, in order, of
+	/// the target and `rivals` and those the engine itself names. Asked at the point where the engine takes
+	/// one, else of its country, the setup then one point.
+	Answers { engine: ai::Engine, rivals: Vec<ai::Tracked> },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -294,6 +347,9 @@ pub struct Answer {
 	pub ids: Vec<String>,
 	/// Unix seconds it was fetched.
 	pub fetched_s: u64,
+	/// The sources it gives, in its order: an AI answer's; an ordering of Maps cites none.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub cited: Vec<String>,
 }
 
 /// A scan as held: what each point answered for each term, and the places it names.
@@ -488,6 +544,53 @@ impl Read {
 	pub fn by_id(&self) -> HashMap<&str, &Place> {
 		self.places.iter().map(|p| (p.id.as_str(), p)).collect()
 	}
+
+	/// What `id` is called: a tracked business's name, one an engine named, or a described place's.
+	pub fn label(&self, id: &str) -> Option<String> {
+		if let Some(name) = id.strip_prefix("named:") {
+			return Some(name.to_owned());
+		}
+		self.setup
+			.tracked()
+			.into_iter()
+			.find(|t| t.id == id)
+			.map(|t| t.name)
+			.or_else(|| self.by_id().get(id).map(|p| p.name.clone()))
+	}
+
+	/// The cells of `terms` that cite a page of `id`'s site or carry its place id; none where it is not tracked.
+	pub fn cited_in(&self, id: &str, terms: &[usize]) -> Option<usize> {
+		let tracked = self.setup.tracked().into_iter().find(|t| t.id == id)?;
+		Some(
+			terms
+				.iter()
+				.flat_map(|&t| self.cells[t].iter().flatten())
+				.filter(|a| a.cited.iter().any(|u| tracked.mine(u)))
+				.count(),
+		)
+	}
+
+	/// Every host the answers of `terms` cite, with the cells citing it: most first.
+	pub fn sources(&self, terms: &[usize]) -> Vec<Cited> {
+		let mut cells: HashMap<String, usize> = HashMap::new();
+		for a in terms.iter().flat_map(|&t| self.cells[t].iter().flatten()) {
+			let hosts: BTreeSet<String> = a.cited.iter().map(|u| ai::host(u)).collect();
+			for h in hosts {
+				*cells.entry(h).or_default() += 1;
+			}
+		}
+		let mut out: Vec<Cited> = cells.into_iter().map(|(host, cells)| Cited { host, cells }).collect();
+		out.sort_by(|a, b| b.cells.cmp(&a.cells).then_with(|| a.host.cmp(&b.host)));
+		out
+	}
+}
+
+/// A host the answers cite ([`Read::sources`]).
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Cited {
+	pub host: String,
+	pub cells: usize,
 }
 
 /// A business ranked above another at some cells ([`Read::above`]).

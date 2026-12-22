@@ -51,7 +51,7 @@ impl Buys {
 				let packs = self.packs.as_ref().ok_or_else(|| eyre!("a Maps pack is answered through settings' `pack`, which is unset"))?;
 				(serde_json::to_value(self.rt.block_on(packs.answer(at)).map_err(|r| eyre!("{r}"))?)?, 0.) // read off Maps in a browser, billed by no one
 			}
-			Ask::Keywords(_) => unreachable!("the CLI asks no keyword data"),
+			Ask::Keywords(_) | Ask::Answer(_) => unreachable!("the CLI asks no keyword data and no AI answer"),
 			Ask::Listing { .. } | Ask::Place { .. } => {
 				let listings = self.listings.as_ref().ok_or_else(|| eyre!("a listing is answered through settings' `listing`, which is unset"))?;
 				let via = via.ok_or_else(|| eyre!("a listing or a place is bought of the via a run names, and this one names none"))?;
