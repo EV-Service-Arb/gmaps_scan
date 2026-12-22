@@ -10,8 +10,9 @@ const STYLE = 'gop-paint-style';
 let attached = 0;
 
 /// `onView(west, south, east, north)` on every settle, and once now if the map already has bounds;
-/// `onHover(lat, lng)` answers the hint's text, or nothing; `onMark(lat, lng)` on a right click.
-export function attach(map, onView, onPoi, onHover, onMark) {
+/// `onHover(lat, lng)` answers the hint's text, or nothing; `onMark(lat, lng)` on a right click; `onPin(id)` on a
+/// pin's click.
+export function attach(map, onView, onPoi, onHover, onMark, onPin) {
 	if (attached++ === 0) {
 		const st = document.createElement('style');
 		st.id = STYLE;
@@ -23,10 +24,10 @@ export function attach(map, onView, onPoi, onHover, onMark) {
 		return { cv, ctx: cv.getContext('2d'), blur };
 	};
 	const s = {
-		map, onPoi,
+		map, onPoi, onPin,
 		heat: canvas(0), haze: canvas(3), lines: canvas(0), lattice: canvas(0),
 		ringX: null, ringY: null, colors: null, shown: null, tint: '', alpha: null, segs: null, nodes: [], opacity: 0.62, fade: false, dead: false,
-		markers: [], iw: new google.maps.InfoWindow(), hint: document.createElement('div'),
+		markers: [], pins: [], iw: new google.maps.InfoWindow(), hint: document.createElement('div'),
 	};
 	// `all` first: the host's own CSS may style a div
 	s.hint.style.cssText = 'all:initial;display:none;position:absolute;z-index:1;pointer-events:none;white-space:pre;background:#0e1116f2;color:#e8e8ea;border:1px solid #333a47;border-radius:6px;padding:6px 8px;font:11.5px/1.45 system-ui,sans-serif';
@@ -72,7 +73,7 @@ export function detach(s) {
 	for (const l of s.on) l.remove();
 	s.hint.remove();
 	s.overlay.setMap(null);
-	for (const m of s.markers) m.setMap(null);
+	for (const m of [...s.markers, ...s.pins]) m.setMap(null);
 	s.iw.close();
 	if (--attached === 0) document.getElementById(STYLE).remove();
 }
@@ -96,6 +97,24 @@ export function field(s, tint, alpha, segs) {
 export function grid(s, json) {
 	s.nodes = JSON.parse(json);
 	paint(s);
+}
+
+/// The host's pins, replacing whatever is there. Every pin is clickable: one you cannot select is one you
+/// cannot delete.
+export function pins(s, json) {
+	for (const m of s.pins) m.setMap(null);
+	s.pins = JSON.parse(json).map(p => {
+		const m = new google.maps.Marker({
+			position: { lat: p.lat, lng: p.lng }, map: s.map, zIndex: 9, title: p.label ?? '',
+			label: p.label ? { text: p.label, color: '#000', fontSize: '11px', fontWeight: '700' } : null,
+			icon: {
+				path: google.maps.SymbolPath.CIRCLE, fillColor: p.color, fillOpacity: 1,
+				strokeColor: '#000', strokeWeight: 1.5, scale: 11,
+			},
+		});
+		m.addListener('click', () => s.onPin(p.id));
+		return m;
+	});
 }
 
 export function opacity(s, v) {

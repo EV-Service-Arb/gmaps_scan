@@ -166,26 +166,36 @@ pub struct LayerSpec {
 	pub scale: Scale,
 	pub source: LayerRef,
 }
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Row {
 	pub label: String,
 	/// Second line under the label: whatever the row measured against.
 	pub sub: Option<String>,
 	pub value: String,
 }
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Report {
 	pub title: String,
 	pub rows: Vec<Row>,
 	pub note: String,
 }
 /// A cell the top-N sweep picked.
-#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Ranked {
 	pub cell: usize,
 	pub lat: f64,
 	pub lng: f64,
 	pub score: f64,
+}
+/// The top-N sweep: its picks, best first, and the report that lists them.
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Sweep {
+	pub picks: Vec<Ranked>,
+	pub report: Report,
 }
 /// The study's geometry, projected once, and what its trade implies, derived once.
 pub struct Model {
@@ -503,6 +513,15 @@ impl Model {
 		s
 	}
 
+	/// What the study says of a point: a site's report under a trade, else its cell's. `label` titles it; `name`
+	/// is the trading name a site's what-if is scored under, none for a point no business is scored at.
+	pub fn report(&self, at: [f64; 2], label: Option<&str>, name: Option<&str>) -> Report {
+		match self.traded() {
+			Some(t) => t.site_report(at, label, name),
+			None => self.cell_report(at, label),
+		}
+	}
+
 	/// What the statistical grid publishes about the cell a point lands in. The whole of what a map
 	/// with no trade can say about a site, and the head of what one with a trade says.
 	pub fn cell_report(&self, at: [f64; 2], label: Option<&str>) -> Report {
@@ -697,7 +716,7 @@ impl<'a> Traded<'a> {
 
 	/// Greedy top-N sweep over cell centroids, one tried per 400 m and picks kept 1.5 km apart.
 	/// Returns the picks and how many cells were in the running.
-	pub fn rank_sites(self, take: usize) -> Option<(Vec<Ranked>, usize)> {
+	fn rank_sites(self, take: usize) -> Option<(Vec<Ranked>, usize)> {
 		let demand = self.demand()?;
 		// one per 400 m: 200 m spacing buys nothing and quadruples the cost
 		let mut seen = std::collections::HashSet::new();
@@ -735,6 +754,28 @@ impl<'a> Traded<'a> {
 			}
 		}
 		Some((picked, tried.len()))
+	}
+
+	/// The best `take` sites, numbered from 1, and their report; none without a demand.
+	pub fn sweep(self, take: usize) -> Option<Sweep> {
+		let (picks, pool) = self.rank_sites(take)?;
+		let rows = picks
+			.iter()
+			.enumerate()
+			.map(|(k, r)| Row {
+				label: format!("{}. {}", k + 1, self.model.payload.place[r.cell]),
+				sub: None,
+				value: fmt(r.score),
+			})
+			.collect();
+		Some(Sweep {
+			report: Report {
+				title: format!("Top {take} sites"),
+				rows,
+				note: format!("Greedy pick, kept ≥1.5 km apart, from {pool} cells tried. Click a numbered pin for its full report. These are cell centroids, not addresses."),
+			},
+			picks,
+		})
 	}
 
 	/// Open here, under this name, with nothing on the board yet: what would Google's own ordering

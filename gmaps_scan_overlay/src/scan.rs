@@ -1,8 +1,9 @@
 //! A rank scan for the page: its points while it is set up, and its figures once read — the code
-//! the conductor reads them with, so the page and the conductor never disagree on a figure.
+//! its host reads them with, so the page and the host never disagree on a figure.
 use gmaps_scan_core::scan::{Rank, Read, Setup};
-use serde::Serialize;
 use wasm_bindgen::prelude::*;
+
+use crate::js;
 
 /// A setup, checked.
 #[wasm_bindgen]
@@ -77,15 +78,26 @@ impl ScanRead {
 		self.0.agreement(&other.0, id).map(|a| js(&a)).map_err(|e| JsError::new(&e.to_string()))
 	}
 
+	/// What `id` is called, where the scan knows.
+	pub fn label(&self, id: &str) -> Option<String> {
+		self.0.label(id)
+	}
+
+	/// The cells of `terms` citing `id`'s site; null where it is not one an answer is read for.
+	pub fn cited_in(&self, id: &str, terms: Vec<usize>) -> Option<usize> {
+		self.0.cited_in(id, &terms)
+	}
+
+	/// Every host the answers of `terms` cite, most cells first.
+	#[wasm_bindgen(unchecked_return_type = "Cited[]")]
+	pub fn sources(&self, terms: Vec<usize>) -> JsValue {
+		js(&self.0.sources(&terms))
+	}
+
 	/// Per point, how many places `id` rose for `term` since `then`; refused, with why, between setups
 	/// whose points are not one another's.
 	#[wasm_bindgen(unchecked_return_type = "(number | null)[]")]
 	pub fn moved(&self, then: &ScanRead, id: &str, term: &str) -> Result<JsValue, JsError> {
 		self.0.moved(&then.0, id, term).map(|m| js(&m)).map_err(|e| JsError::new(&e.to_string()))
 	}
-}
-
-/// Through JSON, so a `None` reaches the page as the `null` its type says.
-fn js(v: &impl Serialize) -> JsValue {
-	js_sys::JSON::parse(&serde_json::to_string(v).expect("a figure serialises")).expect("serde_json writes JSON")
 }

@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use ev_lib::uikit_leptos::{AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle};
-use gmaps_scan_core::{DEPTH_STEP, MAX_DEPTH, MAX_PRECISION, Reach, Searches, Via, grid::Bbox};
+use gmaps_scan_core::{
+	DEPTH_STEP, MAX_DEPTH, MAX_PRECISION, Reach, Searches, Via,
+	pull::{OLDER, Progress},
+};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -11,24 +14,6 @@ use crate::map::State;
 
 const HOUR: u64 = 3_600;
 const DAY: u64 = 24 * HOUR;
-/// The slider's, each about twice the one before it: as typed, and its seconds.
-const STOPS: [(&str, u64); 15] = [
-	("1h", HOUR),
-	("2h", 2 * HOUR),
-	("4h", 4 * HOUR),
-	("8h", 8 * HOUR),
-	("16h", 16 * HOUR),
-	("1d", DAY),
-	("2d", 2 * DAY),
-	("4d", 4 * DAY),
-	("1w", 7 * DAY),
-	("2w", 14 * DAY),
-	("1M", 30 * DAY),
-	("2M", 60 * DAY),
-	("4M", 120 * DAY),
-	("8M", 240 * DAY),
-	("1y", 365 * DAY),
-];
 
 /// Whoever buys the listings a study lacks.
 #[cfg(feature = "ssr")]
@@ -39,7 +24,7 @@ pub trait Buyer: Send + Sync {
 	/// What `def` lacks at `order`'s reach, bought of its via, and its `again` of what is held; what came of
 	/// it is held once this returns. `told` hears it as it goes. A refusal's error is its sentence alone:
 	/// it is what the map's notice says.
-	fn run(&self, def: &gmaps_scan_core::Definition, order: Order, told: &mut dyn FnMut(Told)) -> eyre::Result<()>;
+	fn run(&self, def: &gmaps_scan_core::Definition, order: Order, told: &mut dyn FnMut(gmaps_scan_core::pull::Told)) -> eyre::Result<()>;
 	/// Each Places key a run may be billed on, in the order they are asked.
 	fn places_keys(&self) -> eyre::Result<Vec<Tried>>;
 }
@@ -62,17 +47,6 @@ pub enum Outcome {
 	Spent(String),
 	/// Refused for anything but its quota.
 	Refused(String),
-}
-
-/// What a buyer tells of a pull under way, each listing by the tile of the node it is asked from
-/// (`Ask::node`).
-#[cfg(feature = "ssr")]
-#[derive(Debug)]
-pub enum Told {
-	/// A round of what the study lacks.
-	Round { tiles: Vec<Bbox> },
-	/// One listing of it answered, and the USD it cost.
-	Answered { tile: Bbox, usd: f64 },
 }
 
 /// Which of the answers held of a study a run asks again.
@@ -382,10 +356,10 @@ pub fn Pull(state: State) -> impl IntoView {
 		let at = crate::map::at(state);
 		match state.pulling.get().filter(|(of, _)| Some(of) == at.as_ref()) {
 			Some((_, p)) => {
-				let (done, asked) = p.sum();
+				let l = p.left();
 				view! {
-					{format!("{done}/{asked} listings")}
-					<span class="cost">{p.said()}</span>
+					{format!("{}/{} listings", l.answered, l.asked)}
+					<span class="cost">{said(&p)}</span>
 				}
 				.into_any()
 			}
@@ -450,13 +424,13 @@ pub fn Pull(state: State) -> impl IntoView {
 								aria-label="how far back is old"
 								aria-valuetext=move || state.older.get()
 								min="0"
-								max=STOPS.len() - 1
+								max=OLDER.len() - 1
 								prop:value=move || {
 									old()
 										.map(|d| {
-											STOPS
+											OLDER
 												.partition_point(|(_, s)| *s < d.as_secs())
-												.min(STOPS.len() - 1)
+												.min(OLDER.len() - 1)
 												.to_string()
 										})
 								}
@@ -464,7 +438,7 @@ pub fn Pull(state: State) -> impl IntoView {
 									let stop: usize = event_target_value(&ev)
 										.parse()
 										.expect("a range's value is one of its steps");
-									state.older.set(STOPS[stop].0.to_owned());
+									state.older.set(OLDER[stop].0.to_owned());
 								}
 							/>
 							<button
@@ -557,71 +531,13 @@ fn dollars(usd: f64) -> String {
 	}
 }
 
-/// A pull so far.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub(crate) struct Progress {
-	/// Each tile asked of, and of its searches how many are asked and how many answered.
-	pub tiles: Vec<(Bbox, u32, u32)>,
-	/// USD spent.
-	pub usd: f64,
-	/// Listings the pull's quote expects in all; `None`: it knows only its first round.
-	pub expected: Option<f64>,
-	/// The most a listing comes to in USD: what one is reckoned at until one is answered.
-	pub listing_usd: f64,
-	/// Seconds it had run when last told.
-	pub secs: f64,
-}
-impl Progress {
-	#[cfg(feature = "ssr")]
-	pub(crate) fn try_new(quote: Quote, via: gmaps_scan_core::Via) -> eyre::Result<Self> {
-		let p = quote.vias.into_iter().find(|p| p.via == via).ok_or_else(|| eyre::eyre!("{via} answers no pull here"))?;
-		let (_, listing_usd) = p.units.map_err(|why| eyre::eyre!(why))?;
-		Ok(Self {
-			tiles: Vec::new(),
-			usd: 0.,
-			expected: quote.searches.expected,
-			listing_usd,
-			secs: 0.,
-		})
-	}
-
-	#[cfg(feature = "ssr")]
-	pub(crate) fn hear(&mut self, told: Told, secs: f64) {
-		self.secs = secs;
-		match told {
-			Told::Round { tiles } =>
-				for at in tiles {
-					match self.tiles.iter_mut().find(|n| n.0 == at) {
-						Some(n) => n.1 += 1,
-						None => self.tiles.push((at, 1, 0)),
-					}
-				},
-			Told::Answered { tile, usd } => {
-				let n = self.tiles.iter_mut().find(|n| n.0 == tile).expect("a search answered is of a round told");
-				n.2 += 1;
-				assert!(n.2 <= n.1, "{tile:?} answered more searches than it was asked");
-				self.usd += usd;
-			}
-		}
-	}
-
-	/// Searches answered, asked.
-	fn sum(&self) -> (u32, u32) {
-		self.tiles.iter().fold((0, 0), |(d, a), n| (d + n.2, a + n.1))
-	}
-
-	/// Spent, and what is left of what the quote expects, in USD and in time, each at the pace so far.
-	fn said(&self) -> String {
-		let (done, asked) = self.sum();
-		let left = self.expected.map_or(f64::from(asked), |e| e.max(f64::from(asked))) - f64::from(done);
-		let spent = format!("{} spent", dollars(self.usd));
-		match done {
-			0 => format!("{spent} · ≈{} to go", dollars(left * self.listing_usd)),
-			d => {
-				let d = f64::from(d);
-				format!("{spent} · ≈{}, {} to go", dollars(left * self.usd / d), took(left * self.secs / d))
-			}
-		}
+/// Spent, and what is left of what the quote expects, in USD and in time, each at the pace so far.
+fn said(p: &Progress) -> String {
+	let l = p.left();
+	let spent = format!("{} spent", dollars(l.usd));
+	match l.to_go_secs {
+		None => format!("{spent} · ≈{} to go", dollars(l.to_go_usd)),
+		Some(s) => format!("{spent} · ≈{}, {} to go", dollars(l.to_go_usd), took(s)),
 	}
 }
 

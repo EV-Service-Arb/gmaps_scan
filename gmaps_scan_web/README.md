@@ -34,7 +34,8 @@ whole life: a switch is the overlay shown the next payload.
 
 The overlay paints the heat, the pressure field, the dots and the hint, and tells the legend and each
 mark left; the panel is drawn from that and from `Summary`. The island keeps the `Model` for what the
-overlay does not do: the pin cards and the top-N sweep. A pin lasts as long as its tab. `map_core.js` owns the map instance and the pins.
+overlay does not do: what a run is quoted and spends. A pin, a mark or a pick of the overlay's sweep, opens a
+card of the overlay's report there; it lasts as long as its tab. `map_core.js` owns the map instance.
 
 Nothing throws across that boundary: under `panic=abort` a rejected promise reaching wasm kills the
 app, so `map_core.js`'s `mount` returns a banner string instead of the map.

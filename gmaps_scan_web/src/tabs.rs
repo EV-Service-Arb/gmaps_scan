@@ -418,10 +418,12 @@ pub fn Frame(state: State) -> impl IntoView {
 			.into_iter()
 			.filter(|_| city)
 			.chain(km.into_iter().map(|m| (Cover::Radius(m), m.to_string())))
-			.map(|(c, v)| view! {
-				<option value=v selected=c == now>
-					{c.to_string()}
-				</option>
+			.map(|(c, v)| {
+				view! {
+					<option value=v selected=c == now>
+						{c.to_string()}
+					</option>
+				}
 			})
 			.collect_view();
 		let (at, trade) = (StoredValue::new(at), StoredValue::new(trade));

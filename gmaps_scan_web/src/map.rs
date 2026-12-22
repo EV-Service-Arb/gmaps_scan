@@ -1,18 +1,18 @@
 //! The map island. Rust owns every number and the whole control surface. `map_core.js` owns the
-//! `google.maps` instance and the pins; what is painted over it is
-//! `gmaps_scan_overlay::Overlay`'s, and the legend is what it tells.
+//! `google.maps` instance; what is painted over it, pins included, is `gmaps_scan_overlay::Overlay`'s, and
+//! the legend is what it tells.
 use std::rc::Rc;
 
 use gmaps_scan_core::{
 	Model,
-	model::{Report, Summary, fmt},
+	model::{Report, Summary},
 };
-use gmaps_scan_overlay::Legend;
+use gmaps_scan_overlay::{Legend, Pin};
+use imp::sweep;
 pub use imp::{activate, at, close, communes, pick, places_keys, quote, run};
 use leptos::prelude::*;
 
 use crate::{
-	pins::Pin,
 	run::Quote,
 	tabs::{Keymap, Pool},
 };
@@ -76,7 +76,7 @@ pub struct State {
 	/// Who answers the next run: a person's choice, made for them only where one is configured.
 	pub via: RwSignal<Option<gmaps_scan_core::Via>>,
 	/// What the run under way has done so far, and of which study.
-	pub(crate) pulling: RwSignal<Option<(At, crate::run::Progress)>>,
+	pub(crate) pulling: RwSignal<Option<(At, gmaps_scan_core::pull::Progress)>>,
 	/// How far back is old, as typed: a `Timeframe`, when it parses. Global, like the opacity.
 	pub older: RwSignal<String>,
 	pub settings: RwSignal<bool>,
@@ -125,6 +125,7 @@ pub struct State {
 	/// Flips once `map_core` has a map instance and the overlay is on it.
 	#[cfg(feature = "hydrate")]
 	pub mounted: RwSignal<bool>,
+	#[cfg(feature = "hydrate")]
 	pub next_id: StoredValue<u32>,
 	/// The `⧉` glyph, flipped for a beat by a copy that landed or one that did not.
 	pub copied: RwSignal<Option<bool>>,
@@ -174,6 +175,7 @@ impl State {
 			banner: RwSignal::new(None),
 			#[cfg(feature = "hydrate")]
 			mounted: RwSignal::new(false),
+			#[cfg(feature = "hydrate")]
 			next_id: StoredValue::new(0),
 			copied: RwSignal::new(None),
 		}
@@ -183,6 +185,7 @@ impl State {
 		self.pins.with_untracked(|v| v.iter().find(|p| p.id == id).cloned())
 	}
 
+	#[cfg(feature = "hydrate")]
 	pub fn fresh_id(&self) -> String {
 		let n = self.next_id.get_value();
 		self.next_id.set_value(n + 1);
@@ -195,60 +198,12 @@ impl State {
 		self.selected.set(None);
 	}
 
-	fn rank(&self) {
-		let picks = self.model.with_value(|m| m.as_ref()?.traded()?.rank_sites(10));
-		let Some((picked, pool)) = picks else { return };
-		self.pins.set(
-			picked
-				.iter()
-				.enumerate()
-				.map(|(k, r)| Pin {
-					id: self.fresh_id(),
-					at: [r.lat, r.lng],
-					label: Some((k + 1).to_string()),
-				})
-				.collect(),
-		);
-		self.selected.set(None);
-		self.model.with_value(|m| {
-			let Some(m) = m else { return };
-			self.report.set(Some(Report {
-				title: "Top 10 sites".to_owned(),
-				rows: picked
-					.iter()
-					.enumerate()
-					.map(|(k, r)| gmaps_scan_core::model::Row {
-						label: format!("{}. {}", k + 1, m.payload.place[r.cell]),
-						sub: None,
-						value: fmt(r.score),
-					})
-					.collect(),
-				note: format!("Greedy pick, kept ≥1.5 km apart, from {pool} cells tried. Click a numbered pin for its full report. These are cell centroids, not addresses."),
-			}));
-		});
-	}
-
 	#[cfg(feature = "hydrate")]
 	/// Open a pin's card.
 	pub fn open(&self, id: &str) {
 		self.copied.set(None);
 		self.selected.set(Some(id.to_owned()));
-		self.refresh_card();
-	}
-
-	#[cfg(feature = "hydrate")]
-	/// The selected pin's report. Reads nothing reactively, so the effect that opens the card cannot
-	/// re-enter itself through `selected`.
-	pub fn refresh_card(&self) {
-		let Some(pin) = self.selected.get_untracked().and_then(|id| self.pin(&id)) else { return };
-		self.model.with_value(|m| {
-			let Some(m) = m else { return };
-			self.report.set(Some(match m.traded() {
-				// a ranked pick is a cell centroid, and there is no business to score at one
-				Some(t) => t.site_report(pin.at, pin.label.as_deref(), pin.label.is_none().then_some("")),
-				None => m.cell_report(pin.at, pin.label.as_deref()),
-			}));
-		});
+		imp::card(*self);
 	}
 }
 
@@ -585,7 +540,7 @@ pub fn MapView() -> impl IntoView {
 				Some(view! { <p class="note">{text}</p> })
 			}}
 
-			<button prop:disabled=move || !traded() on:click=move |_| s.rank()>
+			<button prop:disabled=move || !traded() on:click=move |_| sweep(s)>
 				"Rank top 10 sites"
 			</button>
 			<button class="sec" on:click=move |_| s.drop_pins()>
@@ -720,6 +675,7 @@ mod imp {
 	pub fn activate(_: State, _: usize) {}
 	pub fn close(_: State, _: usize) {}
 	pub fn pick(_: State, _: Option<String>, _: gmaps_scan_core::Area, _: bool) {}
+	pub fn sweep(_: State) {}
 	pub async fn communes(_: String) -> Result<Vec<(String, String, u64)>, String> {
 		unreachable!("a local resource is fetched in the page alone")
 	}
@@ -732,20 +688,20 @@ mod imp {
 mod imp {
 	use std::rc::Rc;
 
-	use gmaps_scan_core::{LatLng, model::Summary};
-	use gmaps_scan_overlay::{Legend, Overlay};
+	use gmaps_scan_core::{
+		LatLng,
+		model::{Report, Summary, Sweep},
+	};
+	use gmaps_scan_overlay::{Legend, Overlay, Pin};
 	use leptos::prelude::*;
 	use wasm_bindgen::{closure::WasmClosure, prelude::*};
 	use web_sys::EventSource;
 
 	use super::{At, State, Tab};
 	use crate::{
-		pins::Pin,
-		run::{Again, Order, Progress, Quote},
+		run::{Again, Order, Quote},
 		tabs::Pool,
 	};
-
-	const YELLOW: &str = "#ffd400";
 
 	thread_local! {
 		/// Once the map is mounted. Not in `State`: its `emit` runs inside every call made of it.
@@ -767,17 +723,16 @@ mod imp {
 		Notice(serde::de::IgnoredAny),
 		Mark(LatLng),
 		Competitor(usize),
+		Pin(String),
 	}
 
 	#[wasm_bindgen(module = "/src/map_core.js")]
 	extern "C" {
 		/// The map, or a banner string saying why there is none.
 		#[wasm_bindgen(js_name = mount)]
-		async fn mount_js(el: web_sys::HtmlElement, lat: f64, lng: f64, zoom: u8, on_pin: &js_sys::Function) -> JsValue;
+		async fn mount_js(el: web_sys::HtmlElement, lat: f64, lng: f64, zoom: u8) -> JsValue;
 		#[wasm_bindgen(js_name = recenter)]
 		fn recenter_js(el: &web_sys::HtmlElement, lat: f64, lng: f64, zoom: u8);
-		#[wasm_bindgen(js_name = pins)]
-		fn pins_js(el: &web_sys::HtmlElement, json: &str);
 	}
 
 	fn host() -> Option<web_sys::HtmlElement> {
@@ -836,9 +791,7 @@ mod imp {
 			}
 			let tune = js_sys::JSON::parse(&serde_json::json!({ "tiers": tiers }).to_string()).expect("serde_json writes JSON");
 			overlay(|o| {
-				if let Err(e) = o.tune(tune) {
-					s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
-				}
+				refused(s, o.tune(tune));
 			});
 		});
 
@@ -846,9 +799,7 @@ mod imp {
 			let layer = s.layer.get();
 			s.shown.track();
 			overlay(|o| {
-				if let Err(e) = o.heat(layer) {
-					s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
-				}
+				refused(s, o.heat(layer));
 			});
 		});
 
@@ -882,9 +833,7 @@ mod imp {
 			let Some(r) = s.reach.get() else { return };
 			s.mounted.track();
 			overlay(|o| {
-				if let Err(e) = o.reach(r.depth, r.precision, r.cut) {
-					s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
-				}
+				refused(s, o.reach(r.depth, r.precision, r.cut));
 			});
 		});
 
@@ -892,33 +841,66 @@ mod imp {
 			let pulling = s.pulling.get();
 			s.shown.track();
 			let shown = at(s);
-			let tiles = pulling.filter(|(of, _)| Some(of) == shown.as_ref()).map(|(_, p)| {
-				p.tiles
-					.iter()
-					.flat_map(|(t, asked, done)| [t.lat[0], t.lat[1], t.lon[0], t.lon[1], f64::from(*done), f64::from(*asked)])
-					.collect::<Vec<f64>>()
-			});
-			overlay(|o| {
-				if let Err(e) = o.pulling(tiles) {
-					s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
-				}
-			});
+			let progress = pulling.filter(|(of, _)| Some(of) == shown.as_ref()).map(|(_, p)| p);
+			let progress = js_sys::JSON::parse(&serde_json::to_string(&progress).expect("a Progress serialises")).expect("serde_json writes JSON");
+			overlay(|o| refused(s, o.pulling(progress)));
 		});
 
 		Effect::new(move |_| {
 			s.selected.track();
-			s.refresh_card();
+			card(s);
 		});
 
 		Effect::new(move |_| {
-			let out: Vec<serde_json::Value> = s
-				.pins
-				.get()
+			let pins = s.pins.get();
+			s.mounted.track();
+			let pins = js_sys::JSON::parse(&serde_json::to_string(&pins).expect("pins serialise")).expect("serde_json writes JSON");
+			overlay(|o| refused(s, o.pins(pins)));
+		});
+	}
+
+	/// What the overlay answered, read back as the type its .d.ts names.
+	fn answer<T: serde::de::DeserializeOwned>(v: JsValue) -> T {
+		let v = String::from(js_sys::JSON::stringify(&v).expect("the overlay answers plain data"));
+		serde_json::from_str(&v).expect("the overlay answers its own types")
+	}
+
+	fn refused(s: State, r: Result<(), JsError>) {
+		if let Err(e) = r {
+			s.banner.set(Some(Err(String::from(JsValue::from(e).unchecked_into::<js_sys::Error>().message()))));
+		}
+	}
+
+	/// The top ten sites as numbered pins, and their report.
+	pub fn sweep(s: State) {
+		let mut swept = None;
+		overlay(|o| swept = answer::<Option<Sweep>>(o.sweep(10)));
+		let Some(Sweep { picks, report }) = swept else { return };
+		s.pins.set(
+			picks
 				.iter()
-				.map(|p| serde_json::json!({"id": p.id, "lat": p.at[0], "lng": p.at[1], "color": YELLOW, "label": p.label, "title": p.label}))
-				.collect();
-			if let Some(el) = host().filter(|_| s.mounted.get()) {
-				pins_js(&el, &serde_json::to_string(&out).expect("a Vec<Value> serialises"));
+				.enumerate()
+				.map(|(k, r)| Pin {
+					id: s.fresh_id(),
+					lat: r.lat,
+					lng: r.lng,
+					label: Some((k + 1).to_string()),
+				})
+				.collect(),
+		);
+		s.selected.set(None);
+		s.report.set(Some(report));
+	}
+
+	/// The selected pin's report. Reads nothing reactively, so the effect that opens the card cannot
+	/// re-enter itself through `selected`.
+	pub fn card(s: State) {
+		let Some(pin) = s.selected.get_untracked().and_then(|id| s.pin(&id)) else { return };
+		// a ranked pick is a cell centroid, and there is no business to score at one
+		let name = pin.label.is_none().then(String::new);
+		overlay(|o| {
+			if let Some(r) = answer::<Option<Report>>(o.report(pin.lat, pin.lng, pin.label.clone(), name)) {
+				s.report.set(Some(r));
 			}
 		});
 	}
@@ -1201,7 +1183,7 @@ mod imp {
 				let at = at.clone();
 				Closure::<dyn Fn(web_sys::MessageEvent)>::new(move |ev: web_sys::MessageEvent| {
 					let said = ev.data().as_string().expect("an event's data is text");
-					let p: Option<Progress> = serde_json::from_str(&said).expect("the server's own Progress");
+					let p: Option<gmaps_scan_core::pull::Progress> = serde_json::from_str(&said).expect("the server's own Progress");
 					s.pulling.set(p.map(|p| (at.clone(), p)));
 				})
 			};
@@ -1315,7 +1297,14 @@ mod imp {
 	fn mark(s: State, at: [f64; 2]) {
 		s.marked.set(Some(at));
 		let id = s.fresh_id();
-		s.pins.update(|v| v.push(Pin { id: id.clone(), at, label: None }));
+		s.pins.update(|v| {
+			v.push(Pin {
+				id: id.clone(),
+				lat: at[0],
+				lng: at[1],
+				label: None,
+			})
+		});
 		s.open(&id);
 	}
 
@@ -1431,19 +1420,19 @@ mod imp {
 			s.banner.set(Some(Err("the map host element is missing".to_owned())));
 			return false;
 		};
-		let on_pin = leak(Closure::<dyn Fn(String)>::new(move |id: String| s.open(&id)));
 		let emit = leak(Closure::<dyn Fn(JsValue)>::new(move |e: JsValue| {
 			let e = String::from(js_sys::JSON::stringify(&e).expect("the overlay tells plain data"));
 			match serde_json::from_str::<Told>(&e).expect("the overlay tells its own Event") {
 				Told::Legend(l) => s.legend.set(Some(l)),
 				Told::Mark(at) => mark(s, [at.lat, at.lng]),
 				Told::Competitor(i) => s.competitor.set(Some(i)),
+				Told::Pin(id) => s.open(&id),
 				Told::Data(_) | Told::Notice(_) => {}
 			}
 		}));
 
 		let (c, zoom) = (model.payload.center, model.payload.zoom);
-		let map = mount_js(el, c[0], c[1], zoom, &on_pin).await;
+		let map = mount_js(el, c[0], c[1], zoom).await;
 		if let Some(msg) = map.as_string() {
 			s.banner.set(Some(Err(msg)));
 			return false;

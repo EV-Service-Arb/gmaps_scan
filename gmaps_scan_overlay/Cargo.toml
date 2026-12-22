@@ -1,6 +1,6 @@
 [package]
 name = "gmaps_scan_overlay"
-description = "Placement's heat, pressure field and competitor dots over the home map's google.maps.Map"
+description = "Placement's heat, pressure field, competitor dots and pins over a host's google.maps.Map"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

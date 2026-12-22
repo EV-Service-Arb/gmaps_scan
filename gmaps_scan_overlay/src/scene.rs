@@ -9,7 +9,7 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/paint.js")]
 extern "C" {
-	fn attach(map: &JsValue, on_view: &Function, on_poi: &Function, on_hover: &Function, on_mark: &Function) -> JsValue;
+	fn attach(map: &JsValue, on_view: &Function, on_poi: &Function, on_hover: &Function, on_mark: &Function, on_pin: &Function) -> JsValue;
 	fn detach(s: &JsValue);
 	fn geometry(s: &JsValue, ring_x: &[f64], ring_y: &[f64]);
 	fn cells(s: &JsValue, colors: &[u8], shown: &[u8]);
@@ -22,6 +22,8 @@ extern "C" {
 	fn dots_js(s: &JsValue, json: &str);
 	#[wasm_bindgen(js_name = grid)]
 	fn grid_js(s: &JsValue, json: &str);
+	#[wasm_bindgen(js_name = pins)]
+	fn pins_js(s: &JsValue, json: &str);
 }
 
 /// What is painted over one `google.maps.Map`: the heat, the pressure field, the sampling lattice
@@ -44,10 +46,10 @@ pub struct Scene {
 impl Scene {
 	/// `on_view(west, south, east, north)` fires whenever the map settles, and once on attach if it
 	/// already has bounds; `on_poi(i)` on a dot's click, beside its info window; `on_hover(lat, lng)`
-	/// answers the hint under the cursor, and `on_mark(lat, lng)` fires on a right click.
-	pub fn attach(map: &JsValue, on_view: &Function, on_poi: &Function, on_hover: &Function, on_mark: &Function) -> Self {
+	/// answers the hint under the cursor, `on_mark(lat, lng)` fires on a right click and `on_pin(id)` on a pin's.
+	pub fn attach(map: &JsValue, on_view: &Function, on_poi: &Function, on_hover: &Function, on_mark: &Function, on_pin: &Function) -> Self {
 		Self {
-			js: attach(map, on_view, on_poi, on_hover, on_mark),
+			js: attach(map, on_view, on_poi, on_hover, on_mark, on_pin),
 			models: Vec::new(),
 			c_lat: Vec::new(),
 			c_lng: Vec::new(),
@@ -118,6 +120,11 @@ impl Scene {
 	/// `t` as [west, north, east, south] or null, its ring's colour `c`, and a badge `b` coloured `bc` or null.
 	pub fn grid(&self, json: &str) {
 		grid_js(&self.js, json);
+	}
+
+	/// The host's pins, replacing whatever is there: each `{id, lat, lng, label, color}`.
+	pub fn pins(&self, json: &str) {
+		pins_js(&self.js, json);
 	}
 
 	/// The marker set, replacing whatever is there; see [`dots`].

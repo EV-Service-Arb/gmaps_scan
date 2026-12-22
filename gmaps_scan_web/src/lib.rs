@@ -9,7 +9,7 @@ mod serve;
 mod tabs;
 
 #[cfg(feature = "ssr")]
-pub use run::{Again, Buyer, Order, Outcome, Priced, Quote, Told, Tried};
+pub use run::{Again, Buyer, Order, Outcome, Priced, Quote, Tried};
 #[cfg(feature = "ssr")]
 pub use serve::{Works, serve};
 

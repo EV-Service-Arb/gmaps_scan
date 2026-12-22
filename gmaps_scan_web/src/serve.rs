@@ -23,7 +23,7 @@ use axum::{
 use eyre::{Result, WrapErr};
 use futures_util::{Stream, stream};
 use gmaps_scan::Work;
-use gmaps_scan_core::{Area, Category, Country, Cover, Definition, Notice, Payload, Reach};
+use gmaps_scan_core::{Area, Category, Country, Cover, Definition, Notice, Payload, Reach, pull::Progress};
 use leptos::prelude::*;
 use strum::VariantArray;
 use tokio::{
@@ -32,7 +32,7 @@ use tokio::{
 };
 use v_utils::Timeframe;
 
-use crate::run::{Again, Buyer, Order, Progress};
+use crate::run::{Again, Buyer, Order, Quote};
 
 /// A `Work` per build: the CLI's holds a sqlite connection, which does not cross threads.
 pub type Works = Arc<dyn Fn() -> Result<Work> + Send + Sync>;
@@ -154,7 +154,7 @@ pub fn serve(
 					let mut slot = slot.lock_owned().await;
 					// the slot goes with it: a page that left does not stop a run
 					let payload = blocking(format!("running {}", def.name()), move || {
-						pulling.send_replace(Some(Progress::try_new(buyer.quote(&def, order.reach, order.again)?, order.via)?));
+						pulling.send_replace(Some(progress(buyer.quote(&def, order.reach, order.again)?, order.via)?));
 						let began = std::time::Instant::now();
 						let ran = buyer.run(&def, order, &mut |t| {
 							pulling.send_modify(|p| p.as_mut().expect("set before the run").hear(t, began.elapsed().as_secs_f64()))
@@ -278,6 +278,13 @@ pub fn serve(
 	ended
 }
 
+/// A pull of `quote` by `via`, before anything is answered.
+fn progress(quote: Quote, via: gmaps_scan_core::Via) -> Result<Progress> {
+	let p = quote.vias.into_iter().find(|p| p.via == via).ok_or_else(|| eyre::eyre!("{via} answers no pull here"))?;
+	let (_, listing_usd) = p.units.map_err(|why| eyre::eyre!(why))?;
+	Ok(Progress::new(quote.searches.expected, listing_usd))
+}
+
 /// Every study served, by the labels the picker shows, one slot each, so two tabs asking at once
 /// read the 87 MB archive once between them. Locations are added as the page makes them.
 #[derive(Default)]
@@ -300,7 +307,7 @@ impl Pool {
 		let traded: Vec<(Option<String>, Option<Category>)> = self
 			.categories
 			.iter()
-			.filter(|(_, c)| c.country == area.country())
+			.filter(|(_, c)| c.country == area.country().to_string())
 			.map(|(k, c)| (Some(k.clone()), Some(c.clone())))
 			.chain([(None, None)])
 			.collect();

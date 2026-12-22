@@ -196,8 +196,8 @@ settings' `listing` (Google Places, where it is one, until another is; on settin
 `depth`, `precision` and `cut` until it does (precision none: the lattice's own step), drawing the lattice at it
 out of the payload's tiles of every level and their demand. It buys what the cache
 lacks, and asks again of what it holds: what is older than the GUI says, or nothing. It
-tells each round and each listing of it answered as it goes, by the tile of the node (`Ask::node`) it is asked
-from, so the GUI shows a pull tile by tile while it runs. A refusal's sentence is the map's notice.
+tells each round and each listing of it answered as it goes (`pull::Told`), by the tile of the node (`Ask::node`)
+it is asked from; `pull::Progress` is what a host makes of that, so a map shows a pull tile by tile while it runs. A refusal's sentence is the map's notice.
 
 `Work::since` is the pull's: an answer fetched before it is lacking. A refresh's is a window back from
 when it starts, so what a stopped one paid for is served to a retry within it.

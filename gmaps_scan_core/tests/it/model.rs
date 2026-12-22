@@ -135,23 +135,24 @@ fn a_payload_whose_pressure_is_not_per_cell_is_refused() {
 #[test]
 fn top_ten_sites() {
 	let m = model();
-	let (picked, pool) = trade(&m).rank_sites(10).expect("the fixture carries a demand");
+	let sw = trade(&m).sweep(10).expect("the fixture carries a demand");
 
-	let mut s = format!("{pool} cells tried\n");
-	for (k, r) in picked.iter().enumerate() {
-		s.push_str(&format!("{:>2}. {:<28} {:>6}  {:.5}, {:.5}\n", k + 1, m.payload.place[r.cell], fmt(r.score), r.lat, r.lng));
+	let mut s = format!("{}\n{}\n", sw.report.title, sw.report.note);
+	for (row, r) in sw.report.rows.iter().zip(&sw.picks) {
+		s.push_str(&format!("{:<32} {:>6}  {:.5}, {:.5}\n", row.label, row.value, r.lat, r.lng));
 	}
 	insta::assert_snapshot!(s, @"
-	4617 cells tried
-	 1. Châtel-Guyon                   7.7k  45.91457, 3.07977
-	 2. Saint-Bonnet-près-Riom         7.4k  45.92767, 3.11433
-	 3. Châtel-Guyon                   7.2k  45.92432, 3.06300
-	 4. Yssac-la-Tourette              7.0k  45.92975, 3.09077
-	 5. Riom                           6.7k  45.90678, 3.09888
-	 6. Davayat                        6.6k  45.94347, 3.10714
-	 7. Châtel-Guyon                   6.6k  45.90931, 3.05457
-	 8. Mozac                          6.1k  45.89973, 3.07391
-	 9. Châtel-Guyon                   6.1k  45.93917, 3.06886
+	Top 10 sites
+	Greedy pick, kept ≥1.5 km apart, from 4617 cells tried. Click a numbered pin for its full report. These are cell centroids, not addresses.
+	1. Châtel-Guyon                    7.7k  45.91457, 3.07977
+	2. Saint-Bonnet-près-Riom          7.4k  45.92767, 3.11433
+	3. Châtel-Guyon                    7.2k  45.92432, 3.06300
+	4. Yssac-la-Tourette               7.0k  45.92975, 3.09077
+	5. Riom                            6.7k  45.90678, 3.09888
+	6. Davayat                         6.6k  45.94347, 3.10714
+	7. Châtel-Guyon                    6.6k  45.90931, 3.05457
+	8. Mozac                           6.1k  45.89973, 3.07391
+	9. Châtel-Guyon                    6.1k  45.93917, 3.06886
 	10. Chambaron sur Morge            6.0k  45.93976, 3.13349
 	");
 }
@@ -270,7 +271,7 @@ fn without_a_demand_the_competitors_stand_alone() {
 	payload.trade.as_mut().unwrap().demand = None;
 	let m = Model::try_new(payload).unwrap();
 	assert!(sum(&trade(&m).trade.pressure) > 0., "the competitors still press on the map");
-	assert!(trade(&m).rank_sites(10).is_none());
+	assert!(trade(&m).sweep(10).is_none());
 	let layers: Vec<String> = m.layers().into_iter().map(|l| l.name).collect();
 	assert!(!layers.iter().any(|l| l.contains("emand")), "{layers:?}");
 	let report = trade(&m).site_report([45.7797, 3.0863], None, None);

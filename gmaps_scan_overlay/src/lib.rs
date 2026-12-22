@@ -9,9 +9,10 @@ use gmaps_scan_core::{
 	grid::Bbox,
 	model::{Ages, HAZE, LEVELS, LayerRef, LayerSpec, Selection, Summary, TradeLayer, categories, fmt, haze, layer_id, ramp, world_x, world_y},
 	payload::Scale,
+	pull::Progress,
 };
 use js_sys::Function;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tsify::Tsify;
 use wasm_bindgen::prelude::*;
 
@@ -27,11 +28,14 @@ const REUSE: [&str; 3] = ["#3fb950", "#d29922", "#9aa0a6"];
 
 /// A node a study asks nothing of: the location on its own.
 const UNASKED: &str = "#ffffff";
+/// A host's pins: nothing else on the map is yellow.
+const PIN: &str = "#ffd400";
 type Hooks = (
 	Closure<dyn Fn(f64, f64, f64, f64)>,
 	Closure<dyn Fn(usize)>,
 	Closure<dyn Fn(f64, f64) -> Option<String>>,
 	Closure<dyn Fn(f64, f64)>,
+	Closure<dyn Fn(String)>,
 );
 /// What the host is told: what the shown payload is (on every `show`), what is drawn in view, why the
 /// map is less than asked, and where a mark was left, whether or not a study is shown.
@@ -44,6 +48,20 @@ pub enum Event {
 	Mark(LatLng),
 	/// A competitor's dot was clicked: its index in `Payload.trade.pois`.
 	Competitor(usize),
+	/// A host's pin was clicked: its id.
+	Pin(String),
+}
+
+/// A point the host marks on the map, drawn until its next `pins`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, Tsify)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+	/// The host's, told back on a click.
+	pub id: String,
+	pub lat: f64,
+	pub lng: f64,
+	/// Written on it: a sweep's rank.
+	pub label: Option<String>,
 }
 
 /// What is drawn in view. `cells` 0, `levels` null and `in_view` 0 are each a layer that draws
@@ -122,7 +140,7 @@ impl Overlay {
 	#[wasm_bindgen(constructor)]
 	pub fn new(#[wasm_bindgen(unchecked_param_type = "google.maps.Map")] map: JsValue, #[wasm_bindgen(unchecked_param_type = "(event: Event) => void")] emit: Function) -> Overlay {
 		let inner = Rc::new_cyclic(|me: &Weak<RefCell<Inner>>| {
-			let (v, p, h, m) = (me.clone(), me.clone(), me.clone(), me.clone());
+			let (v, p, h, m, n) = (me.clone(), me.clone(), me.clone(), me.clone(), me.clone());
 			let on_view = Closure::<dyn Fn(f64, f64, f64, f64)>::new(move |w, s, e, n| {
 				let Some(inner) = v.upgrade() else { return };
 				run(&inner, |i| {
@@ -147,12 +165,17 @@ impl Overlay {
 				let Some(inner) = m.upgrade() else { return };
 				run(&inner, |_| vec![Event::Mark(LatLng { lat, lng })]);
 			});
+			let on_pin = Closure::<dyn Fn(String)>::new(move |id: String| {
+				let Some(inner) = n.upgrade() else { return };
+				run(&inner, |_| vec![Event::Pin(id)]);
+			});
 			let scene = Scene::attach(
 				&map,
 				on_view.as_ref().unchecked_ref(),
 				on_poi.as_ref().unchecked_ref(),
 				on_hover.as_ref().unchecked_ref(),
 				on_mark.as_ref().unchecked_ref(),
+				on_pin.as_ref().unchecked_ref(),
 			);
 			RefCell::new(Inner {
 				scene,
@@ -171,7 +194,7 @@ impl Overlay {
 				pulling: None,
 				hide_imputed: false,
 				legend: None,
-				hooks: Some((on_view, on_poi, on_hover, on_mark)),
+				hooks: Some((on_view, on_poi, on_hover, on_mark, on_pin)),
 			})
 		});
 		Overlay { inner }
@@ -221,8 +244,7 @@ impl Overlay {
 
 	/// A tier, search or kind the shown study lacks is the host's mistake.
 	pub fn tune(&self, #[wasm_bindgen(unchecked_param_type = "Tune")] t: JsValue) -> Result<(), JsError> {
-		let t = String::from(js_sys::JSON::stringify(&t).map_err(|e| JsError::new(&format!("tune: {e:?}")))?);
-		let tune: Tune = serde_json::from_str(&t).map_err(|e| JsError::new(&format!("tune({t}): {e}")))?;
+		let tune: Tune = from_js(&t, "tune")?;
 		if let Some(t) = self.inner.borrow().model.as_ref().and_then(|m| m.traded()) {
 			let all = t.selection();
 			let terms: Vec<String> = t.trade.terms.iter().map(|x| x.text.clone()).collect();
@@ -318,39 +340,52 @@ impl Overlay {
 		});
 	}
 
-	/// A pull under way: each tile it asks of, as south, north, west, east, then its searches answered
-	/// and asked; null once it ends. A tile it starts from is badged with the sums under it, coloured
-	/// by how far along it is.
-	pub fn pulling(&self, tiles: Option<Vec<f64>>) -> Result<(), JsError> {
-		let tiles = match tiles {
+	/// A pull under way, as its host serves it; null once it ends. Each tile it starts from is badged with
+	/// the listings under it answered and asked, coloured by how far along it is.
+	pub fn pulling(&self, #[wasm_bindgen(unchecked_param_type = "Progress | null")] progress: JsValue) -> Result<(), JsError> {
+		let progress: Option<Progress> = from_js(&progress, "pulling")?;
+		let tiles = match progress {
 			None => None,
-			Some(t) => {
-				if t.len() % 6 != 0 {
-					return Err(JsError::new(&format!("pulling: {} numbers, six apiece", t.len())));
-				}
+			Some(p) => {
 				let i = self.inner.borrow();
 				let (Some(m), Some(reach)) = (i.model.as_ref(), i.reach) else {
 					return Err(JsError::new("pulling: of no study shown at a reach"));
 				};
 				let roots = m.payload.sampling.roots(reach);
-				let mut out = Vec::new();
-				for c in t.chunks_exact(6) {
-					let tile = Bbox {
-						lat: [c[0], c[1]],
-						lon: [c[2], c[3]],
-					};
-					if !roots.iter().any(|r| r.tile.covers(&tile)) {
-						return Err(JsError::new(&format!("the pull asks of {tile:?}, under no tile this map draws")));
-					}
-					out.push((tile, c[4] as u32, c[5] as u32));
+				if let Some(t) = p.tiles.iter().find(|t| !roots.iter().any(|r| r.tile.covers(&t.tile))) {
+					return Err(JsError::new(&format!("the pull asks of {:?}, under no tile this map draws", t.tile)));
 				}
-				Some(out)
+				Some(p.tiles.into_iter().map(|t| (t.tile, t.answered, t.asked)).collect())
 			}
 		};
 		run(&self.inner, |i| {
 			i.pulling = tiles;
 			i.repaint()
 		});
+		Ok(())
+	}
+
+	/// What the shown study says of a point: a site's report under a trade, else its cell's; null with none
+	/// shown. `name`: the trading name its what-if is scored under.
+	#[wasm_bindgen(unchecked_return_type = "Report | null")]
+	pub fn report(&self, lat: f64, lng: f64, label: Option<String>, name: Option<String>) -> JsValue {
+		js(&self.inner.borrow().model.as_ref().map(|m| m.report([lat, lng], label.as_deref(), name.as_deref())))
+	}
+
+	/// The shown study's best `take` sites and their report; null without a demand.
+	#[wasm_bindgen(unchecked_return_type = "Sweep | null")]
+	pub fn sweep(&self, take: usize) -> JsValue {
+		js(&self.inner.borrow().model.as_ref().and_then(|m| m.traded()?.sweep(take)))
+	}
+
+	/// The host's pins, replacing those drawn; a click is told as `pin`.
+	pub fn pins(&self, #[wasm_bindgen(unchecked_param_type = "Pin[]")] pins: JsValue) -> Result<(), JsError> {
+		let pins: Vec<Pin> = from_js(&pins, "pins")?;
+		let drawn: Vec<serde_json::Value> = pins
+			.iter()
+			.map(|p| serde_json::json!({ "id": p.id, "lat": p.lat, "lng": p.lng, "label": p.label, "color": PIN }))
+			.collect();
+		self.inner.borrow().scene.pins(&serde_json::to_string(&drawn).expect("a Vec<Value> serialises"));
 		Ok(())
 	}
 
@@ -630,6 +665,17 @@ fn reuse(h: &HeldOut, older_s: Option<f64>, now_s: f64) -> usize {
 		(n, true) if n == h.asks => 0,
 		_ => 1,
 	}
+}
+
+/// A host's argument, through JSON as it is told back.
+fn from_js<T: DeserializeOwned>(v: &JsValue, what: &str) -> Result<T, JsError> {
+	let s = String::from(js_sys::JSON::stringify(v).map_err(|e| JsError::new(&format!("{what}: {e:?}")))?);
+	serde_json::from_str(&s).map_err(|e| JsError::new(&format!("{what}({s}): {e}")))
+}
+
+/// Through JSON, so a `None` reaches the host as the `null` its type says.
+fn js(v: &impl Serialize) -> JsValue {
+	js_sys::JSON::parse(&serde_json::to_string(v).expect("what is told serialises")).expect("serde_json writes JSON")
 }
 
 /// `f` under the borrow, its events after it.

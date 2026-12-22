@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::proj::{Crs, Reproject};
 
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bbox {

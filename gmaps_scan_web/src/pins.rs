@@ -15,7 +15,7 @@ pub fn Card(state: State, report: Report) -> impl IntoView {
 				{move || {
 					pin()
 						.map(|p| {
-							let at = p.at;
+							let at = [p.lat, p.lng];
 							view! {
 								<button
 									class="act"
@@ -67,16 +67,6 @@ pub fn Card(state: State, report: Report) -> impl IntoView {
 			<div class="note">{report.note}</div>
 		</div>
 	}
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Pin {
-	/// Stable for the pin's life, which is what the card and the marker click agree on.
-	pub id: String,
-	/// [lat, lon]
-	pub at: [f64; 2],
-	/// The sweep's rank, or nothing for a mark.
-	pub label: Option<String>,
 }
 
 #[cfg(not(feature = "hydrate"))]
