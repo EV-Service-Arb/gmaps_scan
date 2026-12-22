@@ -21,7 +21,8 @@ tune(Tune)                     {tiers?: [name], terms?: [text], kinds?: [kind]}:
 pressure(on) · competitors(on) · opacity(x) · fade(on) · hideImputed(on) · dispose()
 reach(depth, precision, cut)   the reach a pull would ask at; grid(on) draws its tiles and what of them is held
 older(secs | null)             what a refresh would ask again: held answers older than this
-pulling(Progress | null)       a pull under way, as core's `pull::Progress`: its tiles badged
+pulling(Progress | null) → Left | null   a pull under way, as core's `pull::Progress`: its tiles badged, and
+                               where it stands
 report(lat, lng, label?, name?) → Report | null   a site's report under a trade (a what-if under name), else
                                its cell's
 sweep(take) → Sweep | null     the best take sites and their report; null without a demand

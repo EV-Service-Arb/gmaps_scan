@@ -341,9 +341,11 @@ impl Overlay {
 	}
 
 	/// A pull under way, as its host serves it; null once it ends. Each tile it starts from is badged with
-	/// the listings under it answered and asked, coloured by how far along it is.
-	pub fn pulling(&self, #[wasm_bindgen(unchecked_param_type = "Progress | null")] progress: JsValue) -> Result<(), JsError> {
+	/// the listings under it answered and asked, coloured by how far along it is. Answers where it stands.
+	#[wasm_bindgen(unchecked_return_type = "Left | null")]
+	pub fn pulling(&self, #[wasm_bindgen(unchecked_param_type = "Progress | null")] progress: JsValue) -> Result<JsValue, JsError> {
 		let progress: Option<Progress> = from_js(&progress, "pulling")?;
+		let left = progress.as_ref().map(Progress::left);
 		let tiles = match progress {
 			None => None,
 			Some(p) => {
@@ -362,7 +364,7 @@ impl Overlay {
 			i.pulling = tiles;
 			i.repaint()
 		});
-		Ok(())
+		Ok(js(&left))
 	}
 
 	/// What the shown study says of a point: a site's report under a trade, else its cell's; null with none

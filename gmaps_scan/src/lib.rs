@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod pull;
 #[cfg(feature = "testing")]
 pub mod testing;
 

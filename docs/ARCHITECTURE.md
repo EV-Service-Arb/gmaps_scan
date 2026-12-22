@@ -196,7 +196,8 @@ A study run in the CLI's GUI is the CLI's pull of its whole `Definition`, of the
 settings' `listing` (Google Places, where it is one, until another is; on settings' `places_keys`), at the reach the GUI picks, settings'
 `depth`, `precision` and `cut` until it does (precision none: the lattice's own step), drawing the lattice at it
 out of the payload's tiles of every level and their demand. It buys what the cache
-lacks, and asks again of what it holds: what is older than the GUI says, or nothing. It
+lacks, and asks again of what it holds: what is older than the GUI says, or nothing. The rounds are
+`Study::pull`'s; a host's `pull::Shopper` pays for each ask and ends a pull short when its money runs out. It
 tells each round and each listing of it answered as it goes (`pull::Told`), by the tile of the node (`Ask::node`)
 it is asked from; `pull::Progress` is what a host makes of that, so a map shows a pull tile by tile while it runs. A refusal's sentence is the map's notice.
 

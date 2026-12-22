@@ -14,7 +14,10 @@ use std::{
 };
 
 use eyre::{Result, WrapErr, ensure, eyre};
-use gmaps_scan::scan;
+use gmaps_scan::{
+	pull::{Out, Pulled, Round, Shopper},
+	scan,
+};
 use gmaps_scan_core::{
 	Ask, Definition, Fields, Reach, Searches, Via,
 	pull::Told,
@@ -153,25 +156,41 @@ impl Buyer for Buys {
 
 	fn run(&self, def: &Definition, Order { reach, again, via }: Order, told: &mut dyn FnMut(Told)) -> Result<()> {
 		let _turn = self.turn.lock().map_err(|_| eyre!("an earlier run panicked: what it left half-bought is not known"))?;
-		let began = SystemTime::now();
 		let since = since(again)?;
-		let study = gmaps_scan::load(def)?;
-		let cache = Cache::open(&self.cache)?;
-		let mut bought = HashSet::new();
-		//LOOP: a repeated ask errors, so it ends once placement asks for nothing
-		loop {
-			let asks = study.asks(&(self.works)()?.since(since), reach)?;
-			if asks.is_empty() {
-				return Ok(());
-			}
-			told(Told::Round(&asks));
-			for ask in &asks {
-				// what was bought is answered, so asking it again would never end
-				ensure!(bought.insert(ask.key().to_string()), "placement asked again for {} once it was bought", ask.key());
-				let usd = self.buy(&cache, ask, Some(via), began)?;
-				told(Told::Answered(ask, usd));
-			}
-		}
+		let mut run = Run {
+			buys: self,
+			cache: Cache::open(&self.cache)?,
+			via,
+			began: SystemTime::now(),
+			told,
+		};
+		let pulled = gmaps_scan::load(def)?.pull(|| Ok((self.works)()?.since(since)), reach, &mut run)?;
+		assert_eq!(pulled, Pulled::Whole, "a run here is never broke");
+		Ok(())
+	}
+}
+
+/// A run of the GUI's, bought on the CLI's keys and accounts.
+struct Run<'a> {
+	buys: &'a Buys,
+	cache: Cache,
+	via: Via,
+	began: SystemTime,
+	told: &'a mut dyn FnMut(Told),
+}
+impl Shopper for Run<'_> {
+	type Stop = eyre::Report;
+
+	fn round(&mut self, _: &[Ask], _: Round, _: SystemTime) -> Result<()> {
+		Ok(()) // no budget at this layer
+	}
+
+	fn buy(&mut self, ask: &Ask) -> Result<f64, Out<eyre::Report>> {
+		self.buys.buy(&self.cache, ask, Some(self.via), self.began).map_err(Out::Stop)
+	}
+
+	fn told(&mut self, told: Told<'_>) {
+		(self.told)(told);
 	}
 }
 

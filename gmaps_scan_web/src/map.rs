@@ -843,7 +843,7 @@ mod imp {
 			let shown = at(s);
 			let progress = pulling.filter(|(of, _)| Some(of) == shown.as_ref()).map(|(_, p)| p);
 			let progress = js_sys::JSON::parse(&serde_json::to_string(&progress).expect("a Progress serialises")).expect("serde_json writes JSON");
-			overlay(|o| refused(s, o.pulling(progress)));
+			overlay(|o| refused(s, o.pulling(progress).map(drop))); // the panel reads where it stands off the progress it holds
 		});
 
 		Effect::new(move |_| {
