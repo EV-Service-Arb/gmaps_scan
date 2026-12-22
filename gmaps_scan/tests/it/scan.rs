@@ -380,6 +380,7 @@ fn an_answers_scan_reads_who_each_answer_names() {
 		site: Some("https://rival.fr".into()),
 	};
 	let answers = |engine: Engine, shape: Shape| Setup {
+		spacing_m: if engine.at_point() { 500 } else { 0 },
 		target: Some(Target {
 			site: Some("plomberie-moi.fr".into()),
 			..setup(20).target.unwrap()
@@ -395,6 +396,15 @@ fn an_answers_scan_reads_who_each_answer_names() {
 	};
 	let chat = Engine::ChatGpt { country: "FR".into() };
 	assert!(answers(chat.clone(), Shape::Square { side: 3 }).check().is_err(), "a country engine on a grid");
+	assert!(
+		Setup {
+			spacing_m: 500,
+			..answers(chat.clone(), Shape::Rings { rings: 0 })
+		}
+		.check()
+		.is_err(),
+		"a country engine's spacing"
+	);
 	let s = answers(chat.clone(), Shape::Rings { rings: 0 });
 	let now = SystemTime::now();
 	let first = asks(&s, &work(&dir, &held, now));

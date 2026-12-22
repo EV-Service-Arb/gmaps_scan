@@ -58,8 +58,8 @@ pub struct Setup {
 	/// ISO 639-1, as the terms are written.
 	pub language: String,
 	pub shape: Shape,
-	/// Between neighbouring points: along a row, or from one ring to the next. A one-point setup names one too, as
-	/// the area its point stands for: the field stays whatever the shape, so a setup's id does not move.
+	/// Between neighbouring points: along a row, or from one ring to the next; for one point, the area it stands for.
+	/// 0 for an engine asked of a country, which stands for none (a field of every setup, so no id moves).
 	pub spacing_m: u32,
 	/// The grid's middle point.
 	pub center: LatLng,
@@ -83,10 +83,16 @@ impl Setup {
 			Shape::Square { side } => ensure(side % 2 == 1 && (3..=MAX_SIDE).contains(&side), format!("a square of side {side} is not odd, 3 to {MAX_SIDE}"))?,
 			Shape::Rings { rings } => ensure(rings <= MAX_RINGS, format!("{rings} rings are more than {MAX_RINGS}"))?,
 		}
-		ensure(
-			(MIN_SPACING_M..=MAX_SPACING_M).contains(&self.spacing_m),
-			format!("a spacing of {} m is not {MIN_SPACING_M} to {MAX_SPACING_M} m", self.spacing_m),
-		)?;
+		match &self.source {
+			Source::Answers { engine, .. } if !engine.at_point() => ensure(
+				self.spacing_m == 0,
+				format!("{engine:?} is asked of a country: a spacing of {} m stands for nothing", self.spacing_m),
+			)?,
+			_ => ensure(
+				(MIN_SPACING_M..=MAX_SPACING_M).contains(&self.spacing_m),
+				format!("a spacing of {} m is not {MIN_SPACING_M} to {MAX_SPACING_M} m", self.spacing_m),
+			)?,
+		}
 		self.center.check()?;
 		if let Some(t) = &self.target {
 			ensure(!t.place_id.is_empty() && !t.name.trim().is_empty(), format!("target {t:?} names no place"))?;
