@@ -8,7 +8,7 @@ mod scan;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::SystemTime};
 
 use gmaps_scan::{Answered, Held};
-use gmaps_scan_core::{Ask, Category, Country, Demand, Excluded, Gcid, Key, Keyword, Node, grid::Bbox};
+use gmaps_scan_core::{Ask, Category, Demand, Excluded, Gcid, Key, Keyword, Node, grid::Bbox};
 
 /// An answer, when it was fetched, and the node it was asked from.
 type Kept = (serde_json::Value, SystemTime, Option<Node>);
@@ -82,7 +82,7 @@ fn plumber() -> Category {
 			id: "gcid:plumber".into(),
 			name: "Plombier".into(),
 		},
-		country: Country::FR,
+		country: "FR".into(),
 		additional: Vec::new(),
 		keywords: vec![Keyword {
 			text: "plombier".into(),

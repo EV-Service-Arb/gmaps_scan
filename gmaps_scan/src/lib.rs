@@ -449,7 +449,8 @@ fn demand(cells: &Cells, tiles: &[Node]) -> Option<Vec<f64>> {
 
 /// One listing per node and weighted term, near the node, at the lattice's bias.
 fn plan(c: &Category, s: &Sampled) -> Vec<Ask> {
-	probe::plan(&s.nodes, &texts(&terms(c)), s.lattice.bias_m(), c.country.language())
+	let country: Country = c.country.parse().expect("a studied category is of its area's country (Definition::check)");
+	probe::plan(&s.nodes, &texts(&terms(c)), s.lattice.bias_m(), country.language())
 }
 
 /// The grid and everything derived from it. Everything up to, and not including, the billed part.

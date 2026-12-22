@@ -3,7 +3,7 @@
 //! checked before any of them, each of its vocabularies against places described in it.
 use std::collections::BTreeMap;
 
-use gmaps_scan_core::{Additional, Category, Country, Excluded, Gcid, Keyword, LatLng, Node};
+use gmaps_scan_core::{Additional, Category, Excluded, Gcid, Keyword, LatLng, Node};
 use gmaps_scan_sources::{Frame, Work, poi};
 
 use crate::{Answers, WHOLE, listed, term};
@@ -37,7 +37,7 @@ fn a_competitor_is_tiered_by_the_search_that_found_it() {
 	let held = Answers::default();
 	let category = Category {
 		trade: gcid("gcid:plumber", "Plombier"),
-		country: Country::FR,
+		country: "FR".into(),
 		additional: vec![
 			Additional {
 				google: gcid("gcid:general_contractor", "Entreprise générale"),

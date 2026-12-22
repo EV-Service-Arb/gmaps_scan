@@ -8,6 +8,12 @@ use sha2::{Digest, Sha256};
 use crate::ask::{DEPTH_STEP, MAX_DEPTH};
 pub use crate::payload::Scale;
 
+/// Of a category's additional Google categories, each a tier after its trade's.
+pub const MAX_ADDITIONAL: usize = 9;
+
+/// Of a category's keywords.
+pub const MAX_KEYWORDS: usize = 50;
+
 /// Of an area's radius.
 pub const MAX_RADIUS_M: f64 = 50_000.;
 
@@ -130,7 +136,10 @@ impl Definition {
 			}
 		}
 		let Some(c) = &self.category else { return Ok(()) };
-		ensure(c.country == a.country(), format!("category {}·{} applied to an area in {}", c.trade.name, c.country, a.country()))?;
+		ensure(
+			c.country == a.country().to_string(),
+			format!("category {}·{} applied to an area in {}", c.trade.name, c.country, a.country()),
+		)?;
 		c.check()
 	}
 
@@ -245,7 +254,8 @@ pub struct Category {
 	/// Tier 1, what its searches return, and the weight of 1 the rest is weighed against: searched by
 	/// its name and by each keyword. Its name is what a study is called by.
 	pub trade: Gcid,
-	pub country: Country,
+	/// ISO 3166-1 alpha-2, where Google lists `trade`: any country, though only a [`Country`]'s is studied.
+	pub country: String,
 	/// A tier each after the trade's, in this order: what the search of its exact name returns.
 	pub additional: Vec<Additional>,
 	/// [`keywords`]' form, the trade's name among them at weight 1.
@@ -270,8 +280,15 @@ impl Category {
 	pub fn check(&self) -> Result<(), Invalid> {
 		let c = self;
 		let named = format!("category {}·{}", c.trade.name, c.country);
+		ensure(
+			c.country.len() == 2 && c.country.bytes().all(|b| b.is_ascii_uppercase()),
+			format!("{named}: {:?} is not an ISO 3166-1 alpha-2 code", c.country),
+		)?;
 		let googles: Vec<&Gcid> = std::iter::once(&c.trade).chain(c.additional.iter().map(|x| &x.google)).collect();
-		ensure(googles.len() <= 10, format!("{named} carries {} additional Google categories, not ≤ 9", c.additional.len()))?;
+		ensure(
+			c.additional.len() <= MAX_ADDITIONAL,
+			format!("{named} carries {} additional Google categories, not ≤ {MAX_ADDITIONAL}", c.additional.len()),
+		)?;
 		for (i, g) in googles.iter().enumerate() {
 			ensure(g.id.starts_with("gcid:") && g.id.len() > 5, format!("Google category {:?} is not a gcid", g.id))?;
 			ensure(!g.name.trim().is_empty(), format!("Google category {} has no name", g.id))?;
@@ -447,7 +464,7 @@ pub fn keywords(raw: &[String]) -> Result<Vec<String>, Invalid> {
 		ensure(!out.contains(&k), format!("{typed:?} is the keyword {k:?} twice"))?;
 		out.push(k);
 	}
-	ensure(out.len() <= 50, format!("{} keywords: a category takes 50", out.len()))?;
+	ensure(out.len() <= MAX_KEYWORDS, format!("{} keywords: a category takes {MAX_KEYWORDS}", out.len()))?;
 	Ok(out)
 }
 
@@ -493,7 +510,7 @@ mod tests {
 					id: "gcid:plumber".into(),
 					name: "Plombier".into(),
 				},
-				country: Country::FR,
+				country: "FR".into(),
 				additional: vec![],
 				keywords: vec![
 					Keyword {

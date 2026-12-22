@@ -1,6 +1,6 @@
 //! The sweep asks each term's listing of each node's tile, to the pull's depth, and takes what it lists as
 //! all there is at that precision.
-use gmaps_scan_core::{Category, Country, Excluded, Gcid, Keyword, Node, grid::Bbox};
+use gmaps_scan_core::{Category, Excluded, Gcid, Keyword, Node, grid::Bbox};
 use gmaps_scan_sources::{Frame, Work, poi};
 
 use crate::{Answers, WHOLE, listed};
@@ -11,7 +11,7 @@ fn plumber() -> Category {
 			id: "gcid:plumber".into(),
 			name: "plombier".into(),
 		},
-		country: Country::FR,
+		country: "FR".into(),
 		additional: Vec::new(),
 		keywords: vec![Keyword {
 			text: "plombier".into(),

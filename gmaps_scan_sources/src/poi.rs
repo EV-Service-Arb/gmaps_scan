@@ -156,6 +156,7 @@ impl Inventory {
 /// [`Inventory::excluded`]. Which listing found a place is what it is filed under. Every tile's answer is
 /// read, whatever its level; an ordering is only ever one as Google handed it back.
 pub fn cached(category: &Category, tiles: Tiles, work: &Work) -> Result<Inventory> {
+	let country: Country = category.country.parse().expect("a studied category is of its area's country (Definition::check)");
 	let tiers = tiers(category)?;
 	let queries = queries(category)?;
 	let start = work.calls(Kind::Inventory);
@@ -167,7 +168,7 @@ pub fn cached(category: &Category, tiles: Tiles, work: &Work) -> Result<Inventor
 		let branches: Vec<Branch> = tiles
 			.tiles
 			.iter()
-			.map(|t| Branch::read(work, q, category.country, t.node, t.level))
+			.map(|t| Branch::read(work, q, country, t.node, t.level))
 			.collect::<Result<_>>()
 			.wrap_err_with(|| format!("sweeping {q:?}"))?;
 		for b in &branches {

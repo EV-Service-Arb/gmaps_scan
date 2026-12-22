@@ -42,7 +42,7 @@ fn clermont_core() {
 			id: "gcid:car_detailing_service".into(),
 			name: "Service d'esthétique automobile".into(),
 		},
-		country: Country::FR,
+		country: "FR".into(),
 		additional: Vec::new(),
 		keywords: vec![
 			Keyword {

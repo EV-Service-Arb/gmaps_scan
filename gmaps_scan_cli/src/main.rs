@@ -412,7 +412,7 @@ mod tests {
 					id: "gcid:plumber".into(),
 					name: "Plombier".into(),
 				},
-				country: Country::FR,
+				country: "FR".into(),
 				additional: Vec::new(),
 				keywords: vec![
 					Keyword {
