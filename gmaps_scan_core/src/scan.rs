@@ -477,12 +477,6 @@ pub struct Above {
 	pub nearer_m: Option<f64>,
 }
 
-/// Flat about their middle: a grid's few kilometres.
-fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {
-	let lat = (a[0] + b[0]) / 2.;
-	((a[0] - b[0]) * M_PER_DEG).hypot((a[1] - b[1]) * M_PER_DEG * lat.to_radians().cos())
-}
-
 /// Two scans' agreement on one term.
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -543,6 +537,12 @@ pub struct Quadrant {
 	pub pressure: Option<f64>,
 	/// None where nothing is answered.
 	pub verdict: Option<Verdict>,
+}
+
+/// Flat about their middle: a grid's few kilometres.
+fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {
+	let lat = (a[0] + b[0]) / 2.;
+	((a[0] - b[0]) * M_PER_DEG).hypot((a[1] - b[1]) * M_PER_DEG * lat.to_radians().cos())
 }
 
 /// Each value's rank among `v`, 1 the least, a tie the mean of the ranks it spans.
