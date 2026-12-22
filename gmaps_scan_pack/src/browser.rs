@@ -16,12 +16,11 @@ use browser_manipulation::{Launch, ProxySettings, Robot, Viewport};
 use futures_util::StreamExt;
 use gmaps_scan_core::{
 	Kind, Place,
+	ask::Refused,
 	pack::{Pack, PackAt},
 	scan::Device,
 };
 use serde_json::Value;
-
-use crate::Refused;
 
 /// Between two asks, at least, plus up to as much again.
 const PAUSE: Duration = Duration::from_secs(2);

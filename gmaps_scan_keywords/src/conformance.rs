@@ -1,9 +1,9 @@
 //! What keyword data's sources answer alike: the keywords in their order, none for an empty result, and
 //! which refusals stop a run.
-use gmaps_scan_core::keywords::Keyword;
+use gmaps_scan_core::{ask::Refused, keywords::Keyword};
 use serde_json::json;
 
-use crate::{Refused, dataforseo};
+use crate::dataforseo;
 
 fn answered(result: serde_json::Value) -> serde_json::Value {
 	json!({"status_code": 20000, "tasks_count": 1, "tasks": [{"status_code": 20000, "status_message": "Ok.", "result": result}]})

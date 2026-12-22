@@ -17,11 +17,12 @@ use eyre::{Result, WrapErr, ensure, eyre};
 use gmaps_scan::scan;
 use gmaps_scan_core::{
 	Ask, Definition, Fields, Reach, Searches, Via,
+	pull::Told,
 	scan::{Read, Setup},
 };
 use gmaps_scan_listing::Listings;
 use gmaps_scan_pack::Packs;
-use gmaps_scan_web::{Again, Buyer, Order, Priced, Quote, Told, Tried, Works};
+use gmaps_scan_web::{Again, Buyer, Order, Priced, Quote, Tried, Works};
 
 use crate::{cache::Cache, keys::Keys};
 
@@ -163,17 +164,12 @@ impl Buyer for Buys {
 			if asks.is_empty() {
 				return Ok(());
 			}
-			told(Told::Round {
-				tiles: asks.iter().map(|a| a.node().expect("a study's listing is asked from a node").tile).collect(),
-			});
+			told(Told::Round(&asks));
 			for ask in &asks {
 				// what was bought is answered, so asking it again would never end
 				ensure!(bought.insert(ask.key().to_string()), "placement asked again for {} once it was bought", ask.key());
 				let usd = self.buy(&cache, ask, Some(via), began)?;
-				told(Told::Answered {
-					tile: ask.node().expect("a study's listing is asked from a node").tile,
-					usd,
-				});
+				told(Told::Answered(ask, usd));
 			}
 		}
 	}
@@ -250,7 +246,7 @@ mod tests {
 			places: Some(gmaps_scan_listing::Places {
 				origin: stub(429, spent.to_owned()),
 			}),
-			dataforseo: Some(gmaps_scan_listing::DataForSeo {
+			dataforseo: Some(gmaps_scan_dataforseo::DataForSeo {
 				login: "login".into(),
 				password: "password".into(),
 				origin: stub(200, serp.to_string()),
@@ -293,7 +289,7 @@ mod tests {
 					id: "gcid:plumber".into(),
 					name: "Plombier".into(),
 				},
-				country: Country::FR,
+				country: "FR".into(),
 				additional: Vec::new(),
 				keywords: vec![Keyword {
 					text: "plombier".into(),
@@ -320,7 +316,7 @@ mod tests {
 		assert_eq!(tried, [("a".to_owned(), at_0.clone()), ("b".to_owned(), at_0)], "each key asked in turn, and noted");
 		let mut billed = Vec::new();
 		buys.run(&def, order(Via::DataForSeo), &mut |t| {
-			if let Told::Answered { usd, .. } = t {
+			if let Told::Answered(_, usd) = t {
 				billed.push(usd);
 			}
 		})

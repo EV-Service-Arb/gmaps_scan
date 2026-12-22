@@ -176,6 +176,23 @@ impl Kind {
 	}
 }
 
+/// Why an ask was not answered: nothing is billed for it and nothing is to be kept. Never an answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Refused {
+	/// This ask alone: asked again on a resume.
+	Ask(String),
+	/// Nothing more is asked until a person fixes it: an account, a balance, a wall, an answer that no longer reads.
+	Run(String),
+}
+impl std::fmt::Display for Refused {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Ask(why) | Self::Run(why) => f.write_str(why),
+		}
+	}
+}
+impl std::error::Error for Refused {}
+
 /// Who answers a run's listings and places: a person's choice per run, of those its host configured.
 /// Who answered is never held.
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]

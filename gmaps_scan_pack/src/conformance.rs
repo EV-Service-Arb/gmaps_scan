@@ -1,12 +1,13 @@
 //! What every source answers alike, each held to it against what it was recorded answering: Maps' order,
 //! ads left out, Places' ids else `cid:`, the depth, an empty listing, and which refusals stop a run.
 use gmaps_scan_core::{
+	ask::Refused,
 	pack::{Pack, PackAt},
 	scan::Device,
 };
 use serde_json::{Value, json};
 
-use crate::{Refused, browser, dataforseo};
+use crate::{browser, dataforseo};
 
 const LYON: [f64; 2] = [45.764, 4.8357];
 

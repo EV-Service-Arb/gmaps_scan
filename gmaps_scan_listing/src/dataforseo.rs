@@ -1,24 +1,12 @@
 //! DataForSEO: its live Google Maps SERP for a listing, its live Business Profile for a place, one task a
-//! request, on the host's account. Every quirk of its answers is read here and nowhere else:
-//!
-//! ```text
-//! the request refused (any status but 20000)              → Run
-//! 40102, of its task: answered, of nothing                → Maps listed nothing there
-//! 40101, 40103, 40105–40107, of its task: this task alone → Ask
-//! other 401xx, 402xx, of its task: the account            → Run
-//! 20000 with `tasks: []` (seen live, billed nothing)      → Ask
-//! the task refused otherwise                              → Ask
-//! `items: null`                                           → Maps listed nothing there
-//! a SERP is read by the hundred, each hundred a task's price
-//! ```
+//! request, on the host's account (gmaps_scan_dataforseo reads its status). A task answered of nothing, or with
+//! `items: null`, is Maps listing nothing there; a SERP is read by the hundred, each hundred a task's price.
 //!
 //! A listing over a tile is Maps' "search this area": its list of what the viewport shows, at the zoom whose
 //! viewport holds the tile, the places outside the tile dropped. Maps' list reaches past its viewport (a
 //! chain's branch tens of km away), so the viewport is what [`VIEWPORT`] measured the bulk of a list in.
-use std::time::Duration;
-
-use eyre::WrapErr;
 use gmaps_scan_core::{Around, Ask, Kind, Listed, Listee, Listing, Place, Status};
+use gmaps_scan_dataforseo::{Account, NOTHING};
 use serde_json::{Value, json};
 
 use crate::Refused;
@@ -43,106 +31,38 @@ pub(crate) const VIEWPORT: Viewport = Viewport {
 const M_PER_PX: f64 = 156_543.033_92;
 const M_PER_DEG: f64 = 111_320.;
 
-/// "No Search Results": the task answered, of nothing.
-const NOTHING: u64 = 40102;
-
-pub(crate) struct Account {
-	http: reqwest::Client,
-	origin: String,
-	/// `Basic …`.
-	auth: String,
-}
-impl Account {
-	/// `listing` read to the hundred at or past `depth`, and the USD it was billed.
-	pub(crate) async fn listing(&self, listing: &Listing, depth: u8) -> Result<(Listed, f64), Refused> {
-		let to = depth.div_ceil(HUNDRED) * HUNDRED;
-		let (at, zoom) = framed(listing.around)?;
-		let body = json!([{
-			"keyword": listing.term,
-			"location_coordinate": format!("{:.7},{:.7},{zoom}z", at[0], at[1]),
-			"language_code": listing.language,
-			"device": "desktop",
-			"depth": to,
-		}]);
-		let answer = self.asked(MAPS, body).await?;
-		Ok((listed(&answer, listing.around, to)?, billed(&answer)?))
-	}
-
-	/// An `Ask::Place`, found from where a listing named it, and the USD it was billed.
-	pub(crate) async fn place(&self, ask: &Ask) -> Result<(Place, f64), Refused> {
-		let Ask::Place { id, at, language } = ask else {
-			unreachable!("a place is asked of a place's ask")
-		};
-		let keyword = match id.strip_prefix("cid:") {
-			Some(cid) => format!("cid:{cid}"),
-			None => format!("place_id:{id}"),
-		};
-		let body = json!([{ "keyword": keyword, "location_coordinate": format!("{:.7},{:.7}", at[0], at[1]), "language_code": language }]);
-		let answer = self.asked(PROFILE, body).await?;
-		Ok((profiled(&answer, id)?, billed(&answer)?))
-	}
-
-	/// The answer to `body` at `path`, once the request and its one task were both answered.
-	async fn asked(&self, path: &str, body: Value) -> Result<Value, Refused> {
-		let failed = |e: reqwest::Error| Refused::Run(format!("asking DataForSEO: {e}"));
-		let resp = self
-			.http
-			.post(format!("{}{path}", self.origin))
-			.header(reqwest::header::AUTHORIZATION, &self.auth)
-			.header(reqwest::header::CONTENT_TYPE, "application/json")
-			.body(body.to_string())
-			.send()
-			.await
-			.map_err(failed)?;
-		let status = resp.status();
-		let text = resp.text().await.map_err(failed)?;
-		let answer: Value = serde_json::from_str(&text).map_err(|_| Refused::Run(format!("DataForSEO answered {status} with non-JSON: {text}")))?;
-		if !status.is_success() {
-			return Err(Refused::Run(format!("DataForSEO refused the request: {status} {}", said(&answer))));
-		}
-		task(&answer)?;
-		Ok(answer)
-	}
+/// `listing` read to the hundred at or past `depth`, and the USD it was billed.
+pub(crate) async fn listing(account: &Account, listing: &Listing, depth: u8) -> Result<(Listed, f64), Refused> {
+	let to = depth.div_ceil(HUNDRED) * HUNDRED;
+	let (at, zoom) = framed(listing.around)?;
+	let body = json!([{
+		"keyword": listing.term,
+		"location_coordinate": format!("{:.7},{:.7},{zoom}z", at[0], at[1]),
+		"language_code": listing.language,
+		"device": "desktop",
+		"depth": to,
+	}]);
+	let answer = account.asked(MAPS, body).await?;
+	Ok((listed(&answer, listing.around, to)?, billed(&answer)?))
 }
 
-impl TryFrom<crate::DataForSeo> for Account {
-	type Error = eyre::Report;
-
-	fn try_from(c: crate::DataForSeo) -> eyre::Result<Self> {
-		use base64::Engine;
-		let origin = url::Url::parse(&c.origin).wrap_err_with(|| format!("DataForSEO's origin {:?} is not a URL", c.origin))?;
-		eyre::ensure!(
-			matches!(origin.scheme(), "https" | "http") && origin.path() == "/" && origin.query().is_none() && origin.username().is_empty(),
-			"DataForSEO's origin {:?} is not an origin alone",
-			c.origin
-		);
-		eyre::ensure!(
-			!c.login.is_empty() && !c.password.is_empty(),
-			"DataForSEO's login and password are both set, or the account is not"
-		);
-		let _ = rustls::crypto::ring::default_provider().install_default(); //IGNORED_ERROR: Err is "a provider is already installed", which is all reqwest needs
-		Ok(Self {
-			http: reqwest::Client::builder().timeout(Duration::from_secs(120)).build()?,
-			origin: c.origin.trim_end_matches('/').to_owned(),
-			auth: format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", c.login, c.password))),
-		})
-	}
-}
-
-/// The one task of an answer, once the request and it were both answered.
-fn task(answer: &Value) -> Result<&Value, Refused> {
-	if answer["status_code"] != 20000 {
-		return Err(Refused::Run(format!("DataForSEO refused the request: {}", said(answer))));
-	}
-	let Some(task) = answer["tasks"].as_array().and_then(|t| t.first()) else {
-		return Err(Refused::Ask(format!("DataForSEO answered with no task ({} asked), billing nothing", answer["tasks_count"])));
+/// An `Ask::Place`, found from where a listing named it, and the USD it was billed.
+pub(crate) async fn place(account: &Account, ask: &Ask) -> Result<(Place, f64), Refused> {
+	let Ask::Place { id, at, language } = ask else {
+		unreachable!("a place is asked of a place's ask")
 	};
-	match task["status_code"].as_u64() {
-		Some(20000 | NOTHING) => Ok(task),
-		Some(40101 | 40103 | 40105..=40107) => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
-		Some(40100..=40299) => Err(Refused::Run(format!("DataForSEO refused the account: {}", said(task)))),
-		_ => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
-	}
+	let keyword = match id.strip_prefix("cid:") {
+		Some(cid) => format!("cid:{cid}"),
+		None => format!("place_id:{id}"),
+	};
+	let body = json!([{ "keyword": keyword, "location_coordinate": format!("{:.7},{:.7}", at[0], at[1]), "language_code": language }]);
+	let answer = account.asked(PROFILE, body).await?;
+	Ok((profiled(&answer, id)?, billed(&answer)?))
+}
+
+/// The one task of an answer, its refusal this crate's.
+fn task(answer: &Value) -> Result<&Value, Refused> {
+	Ok(gmaps_scan_dataforseo::task(answer)?)
 }
 
 /// The USD an answer says it was billed.
@@ -150,13 +70,6 @@ pub(crate) fn billed(answer: &Value) -> Result<f64, Refused> {
 	answer["cost"]
 		.as_f64()
 		.ok_or_else(|| Refused::Run(format!("DataForSEO's answer no longer states its cost: {}", answer["cost"])))
-}
-
-fn said(v: &Value) -> String {
-	match v["status_message"].as_str() {
-		Some(m) => format!("{} {m}", v["status_code"]),
-		None => v.to_string(),
-	}
 }
 
 /// A Maps SERP's organic places in its order, each as its item describes it.

@@ -8,13 +8,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-base64.workspace = true
 browser_manipulation.workspace = true
 eyre.workspace = true
 futures-util.workspace = true
 gmaps_scan_core.workspace = true
+gmaps_scan_dataforseo.workspace = true
 reqwest.workspace = true
-rustls.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

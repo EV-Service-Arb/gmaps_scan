@@ -3,6 +3,7 @@ members = [
     "gmaps_scan",
     "gmaps_scan_cli",
     "gmaps_scan_core",
+    "gmaps_scan_dataforseo",
     "gmaps_scan_keywords",
     "gmaps_scan_listing",
     "gmaps_scan_misc",
@@ -49,6 +50,7 @@ flate2 = "1.1.11"
 futures-util = { version = "0.3.34", default-features = false }
 gmaps_scan = { path = "gmaps_scan", version = "0.1.0" }
 gmaps_scan_core = { path = "gmaps_scan_core", version = "0.1.0" }
+gmaps_scan_dataforseo = { path = "gmaps_scan_dataforseo", version = "0.1.0" }
 gmaps_scan_listing = { path = "gmaps_scan_listing", version = "0.1.0" }
 gmaps_scan_misc = { path = "gmaps_scan_misc", version = "0.1.0" }
 gmaps_scan_overlay = { path = "gmaps_scan_overlay", version = "0.1.0" }

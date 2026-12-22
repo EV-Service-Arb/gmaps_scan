@@ -8,6 +8,7 @@ mod places;
 use std::fmt;
 
 use gmaps_scan_core::{Ask, Country, Fields, Key, Via};
+use gmaps_scan_dataforseo::DataForSeo;
 pub use places::Spent;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// Who answers a listing or a place, as its host configured them: each run names one.
 pub struct Listings {
 	places: Option<places::Places>,
-	dataforseo: Option<dataforseo::Account>,
+	dataforseo: Option<gmaps_scan_dataforseo::Account>,
 }
 impl Listings {
 	/// Who may answer here.
@@ -37,12 +38,12 @@ impl Listings {
 				(json(&l), pages, f64::from(pages) * places::usd(places::Mask::Listing(*fields)))
 			}
 			(Ask::Listing { listing, depth, .. }, Via::DataForSeo) => {
-				let (l, usd) = self.dataforseo()?.listing(listing, *depth).await?;
+				let (l, usd) = dataforseo::listing(self.dataforseo()?, listing, *depth).await?;
 				(json(&l), u32::from(depth.div_ceil(dataforseo::HUNDRED)), usd) // shortcut: tasks asked, not those DataForSEO billed; take its count if it ever stops early
 			}
 			(Ask::Place { .. }, Via::Places) => (json(&self.places()?.place(key.ok_or_else(keyless)?, ask).await?), 1, places::usd(places::Mask::Details)),
 			(Ask::Place { .. }, Via::DataForSeo) => {
-				let (p, usd) = self.dataforseo()?.place(ask).await?;
+				let (p, usd) = dataforseo::place(self.dataforseo()?, ask).await?;
 				(json(&p), 1, usd)
 			}
 			(Ask::Pack(_) | Ask::Keywords(_), _) => unreachable!("a pack or keyword data is no listing's to answer"),
@@ -54,7 +55,7 @@ impl Listings {
 		self.places.as_ref().ok_or_else(|| Refused::Run("Google Places is not configured here".to_owned()))
 	}
 
-	fn dataforseo(&self) -> Result<&dataforseo::Account, Refused> {
+	fn dataforseo(&self) -> Result<&gmaps_scan_dataforseo::Account, Refused> {
 		self.dataforseo.as_ref().ok_or_else(|| Refused::Run("DataForSEO is not configured here".to_owned()))
 	}
 }
@@ -126,15 +127,6 @@ pub struct Places {
 	pub origin: String,
 }
 
-#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct DataForSeo {
-	pub login: String,
-	pub password: String,
-	/// `https://api.dataforseo.com`, or its sandbox `https://sandbox.dataforseo.com` (made-up answers, nothing billed).
-	pub origin: String,
-}
-
 /// Why an ask was not answered: nothing is billed for it and nothing is to be kept. Its sentence is what a
 /// person is told; what the provider said is on the terminal.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -186,6 +178,14 @@ impl fmt::Display for Refused {
 	}
 }
 impl std::error::Error for Refused {}
+impl From<gmaps_scan_core::ask::Refused> for Refused {
+	fn from(r: gmaps_scan_core::ask::Refused) -> Self {
+		match r {
+			gmaps_scan_core::ask::Refused::Ask(why) => Self::Ask(why),
+			gmaps_scan_core::ask::Refused::Run(why) => Self::Run(why),
+		}
+	}
+}
 
 impl TryFrom<Config> for Listings {
 	type Error = eyre::Report;
@@ -193,7 +193,7 @@ impl TryFrom<Config> for Listings {
 	fn try_from(c: Config) -> eyre::Result<Self> {
 		Ok(Self {
 			places: c.places.map(places::Places::try_from).transpose()?,
-			dataforseo: c.dataforseo.map(dataforseo::Account::try_from).transpose()?,
+			dataforseo: c.dataforseo.map(gmaps_scan_dataforseo::Account::try_from).transpose()?,
 		})
 	}
 }

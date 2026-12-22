@@ -1,113 +1,21 @@
-//! DataForSEO's live Google Maps SERP, one task a request, on the host's account. Every quirk of its answers
-//! is read here and nowhere else:
-//!
-//! ```text
-//! the request refused (any status but 20000)              → Run
-//! 40102, of its task: answered, of nothing                → Maps listed nothing there
-//! 40101, 40103, 40105–40107, of its task: this task alone → Ask
-//! other 401xx, 402xx, of its task: the account            → Run
-//! 20000 with `tasks: []` (seen live, billed nothing)      → Ask
-//! the task refused otherwise                              → Ask
-//! `items: null`                                           → Maps listed nothing there
-//! ```
-use std::time::Duration;
-
+//! DataForSEO's live Google Maps SERP, one task a request (gmaps_scan_dataforseo reads its status). A task
+//! answered of nothing, or with `items: null`, is Maps listing nothing there.
 use eyre::WrapErr;
 use gmaps_scan_core::{
 	Kind, Place, Status,
+	ask::Refused,
 	pack::{Pack, PackAt},
 };
+use gmaps_scan_dataforseo::{Account, task};
 use serde_json::{Value, json};
-
-use crate::Refused;
 
 const MAPS: &str = "/v3/serp/google/maps/live/advanced";
 /// Where a pack was once kept under DataForSEO's own request.
 const LEGACY: &str = "https://api.dataforseo.com/v3/serp/google/maps/live/advanced";
 
-/// "No Search Results": the task answered, of nothing.
-const NOTHING: u64 = 40102;
-
-pub(crate) struct Account {
-	http: reqwest::Client,
-	origin: String,
-	/// `Basic …`.
-	auth: String,
-}
-impl Account {
-	pub(crate) async fn pack(&self, at: &PackAt) -> Result<Pack, Refused> {
-		let answer = self.asked(MAPS, maps_body(at)).await?;
-		read(&answer)
-	}
-
-	/// The answer to `body` at `path`, once the request and its one task were both answered.
-	async fn asked(&self, path: &str, body: Value) -> Result<Value, Refused> {
-		let failed = |e: reqwest::Error| Refused::Run(format!("asking DataForSEO: {e}"));
-		let resp = self
-			.http
-			.post(format!("{}{path}", self.origin))
-			.header(reqwest::header::AUTHORIZATION, &self.auth)
-			.header(reqwest::header::CONTENT_TYPE, "application/json")
-			.body(body.to_string())
-			.send()
-			.await
-			.map_err(failed)?;
-		let status = resp.status();
-		let text = resp.text().await.map_err(failed)?;
-		let answer: Value = serde_json::from_str(&text).map_err(|_| Refused::Run(format!("DataForSEO answered {status} with non-JSON: {text}")))?;
-		if !status.is_success() {
-			return Err(Refused::Run(format!("DataForSEO refused the request: {status} {}", said(&answer))));
-		}
-		task(&answer)?;
-		Ok(answer)
-	}
-}
-
-impl TryFrom<crate::DataForSeo> for Account {
-	type Error = eyre::Report;
-
-	fn try_from(c: crate::DataForSeo) -> eyre::Result<Self> {
-		use base64::Engine;
-		let origin = url::Url::parse(&c.origin).wrap_err_with(|| format!("DataForSEO's origin {:?} is not a URL", c.origin))?;
-		eyre::ensure!(
-			matches!(origin.scheme(), "https" | "http") && origin.path() == "/" && origin.query().is_none() && origin.username().is_empty(),
-			"DataForSEO's origin {:?} is not an origin alone",
-			c.origin
-		);
-		eyre::ensure!(
-			!c.login.is_empty() && !c.password.is_empty(),
-			"DataForSEO's login and password are both set, or the account is not"
-		);
-		let _ = rustls::crypto::ring::default_provider().install_default(); //IGNORED_ERROR: Err is "a provider is already installed", which is all reqwest needs
-		Ok(Self {
-			http: reqwest::Client::builder().timeout(Duration::from_secs(120)).build()?,
-			origin: c.origin.trim_end_matches('/').to_owned(),
-			auth: format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", c.login, c.password))),
-		})
-	}
-}
-
-/// The one task of an answer, once the request and it were both answered.
-fn task(answer: &Value) -> Result<&Value, Refused> {
-	if answer["status_code"] != 20000 {
-		return Err(Refused::Run(format!("DataForSEO refused the request: {}", said(answer))));
-	}
-	let Some(task) = answer["tasks"].as_array().and_then(|t| t.first()) else {
-		return Err(Refused::Ask(format!("DataForSEO answered with no task ({} asked), billing nothing", answer["tasks_count"])));
-	};
-	match task["status_code"].as_u64() {
-		Some(20000 | NOTHING) => Ok(task),
-		Some(40101 | 40103 | 40105..=40107) => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
-		Some(40100..=40299) => Err(Refused::Run(format!("DataForSEO refused the account: {}", said(task)))),
-		_ => Err(Refused::Ask(format!("DataForSEO refused it: {}", said(task)))),
-	}
-}
-
-fn said(v: &Value) -> String {
-	match v["status_message"].as_str() {
-		Some(m) => format!("{} {m}", v["status_code"]),
-		None => v.to_string(),
-	}
+/// The pack `at` asks, answered on `account`.
+pub(crate) async fn pack(account: &Account, at: &PackAt) -> Result<Pack, Refused> {
+	read(&account.asked(MAPS, maps_body(at)).await?)
 }
 
 fn maps_body(

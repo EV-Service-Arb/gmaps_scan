@@ -9,6 +9,6 @@ A host names a source only where it builds the [`Config`].
   own `/search?tbm=map` answers, the first as the page asks it and the rest at their offsets, one ask at a
   time, paced. Headless Chromium is served Maps' "limited view", which still lists every place.
 
-A refusal is [`Refused::Ask`] (this ask alone, asked again on a resume) or [`Refused::Run`] (nothing more is
-asked until a person fixes it: an account, a balance, Google's consent or unusual-traffic wall, the browser,
-an answer that no longer reads). Never an answer.
+A refusal is a [`gmaps_scan_core::ask::Refused`]: of this ask alone, asked again on a resume, or of the run until
+a person fixes it: an account, a balance, Google's consent or unusual-traffic wall, the browser,
+an answer that no longer reads. Never an answer.

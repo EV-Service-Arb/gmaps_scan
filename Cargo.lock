@@ -2370,6 +2370,7 @@ dependencies = [
  "eyre",
  "gmaps_scan",
  "gmaps_scan_core",
+ "gmaps_scan_dataforseo",
  "gmaps_scan_listing",
  "gmaps_scan_misc",
  "gmaps_scan_pack",
@@ -2408,11 +2409,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmaps_scan_keywords"
+name = "gmaps_scan_dataforseo"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "celes",
  "eyre",
  "gmaps_scan_core",
  "reqwest 0.13.5",
@@ -2424,12 +2424,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmaps_scan_keywords"
+version = "0.1.0"
+dependencies = [
+ "celes",
+ "eyre",
+ "gmaps_scan_core",
+ "gmaps_scan_dataforseo",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gmaps_scan_listing"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "eyre",
  "gmaps_scan_core",
+ "gmaps_scan_dataforseo",
  "insta",
  "reqwest 0.13.5",
  "rustls",
@@ -2468,13 +2482,12 @@ dependencies = [
 name = "gmaps_scan_pack"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "browser_manipulation",
  "eyre",
  "futures-util",
  "gmaps_scan_core",
+ "gmaps_scan_dataforseo",
  "reqwest 0.13.5",
- "rustls",
  "schemars",
  "serde",
  "serde_json",
