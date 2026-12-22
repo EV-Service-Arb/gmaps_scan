@@ -59,8 +59,9 @@ pub struct Setup {
 	pub language: String,
 	pub shape: Shape,
 	/// Between neighbouring points: along a row, or from one ring to the next; for one point, the area it stands for.
-	/// 0 for an engine asked of a country, which stands for none (a field of every setup, so no id moves).
-	pub spacing_m: u32,
+	/// None for an engine asked of a country: it stands for no area.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub spacing_m: Option<u32>,
 	/// The grid's middle point.
 	pub center: LatLng,
 	/// Points deselected (water, a park): neither asked nor billed. By [`Setup::points`]' index, ascending.
@@ -85,12 +86,12 @@ impl Setup {
 		}
 		match &self.source {
 			Source::Answers { engine, .. } if !engine.at_point() => ensure(
-				self.spacing_m == 0,
-				format!("{engine:?} is asked of a country: a spacing of {} m stands for nothing", self.spacing_m),
+				self.spacing_m.is_none(),
+				format!("{engine:?} is asked of a country: a spacing of {:?} m stands for nothing", self.spacing_m),
 			)?,
 			_ => ensure(
-				(MIN_SPACING_M..=MAX_SPACING_M).contains(&self.spacing_m),
-				format!("a spacing of {} m is not {MIN_SPACING_M} to {MAX_SPACING_M} m", self.spacing_m),
+				self.spacing_m.is_some_and(|s| (MIN_SPACING_M..=MAX_SPACING_M).contains(&s)),
+				format!("a spacing of {:?} m is not {MIN_SPACING_M} to {MAX_SPACING_M} m", self.spacing_m),
 			)?,
 		}
 		self.center.check()?;
@@ -140,9 +141,11 @@ impl Setup {
 
 	/// Every point, those off included, so an index is the same whatever is deselected.
 	pub fn points(&self) -> Vec<Point> {
-		let s = f64::from(self.spacing_m);
+		let s = self.spacing_m.map(f64::from);
+		let spaced = "a setup of more than its centre is spaced, checked";
 		let offsets: Vec<(f64, f64)> = match self.shape {
 			Shape::Square { side } => {
+				let s = s.expect(spaced);
 				let half = f64::from(side.div_euclid(2));
 				(0..side)
 					.flat_map(|row| (0..side).map(move |col| ((f64::from(col) - half) * s, (half - f64::from(row)) * s)))
@@ -152,6 +155,7 @@ impl Setup {
 				.chain((1..=u32::from(rings)).flat_map(|k| {
 					(0..6 * k).map(move |j| {
 						let turn = std::f64::consts::TAU * f64::from(j) / f64::from(6 * k);
+						let s = s.expect(spaced);
 						(f64::from(k) * s * turn.cos(), f64::from(k) * s * turn.sin())
 					})
 				}))
@@ -241,7 +245,7 @@ impl Setup {
 
 	/// The area a point stands for, as a circle's radius: what a listing from it reaches about.
 	pub fn reach_m(&self) -> f64 {
-		let radius = f64::from(self.spacing_m) / std::f64::consts::PI.sqrt();
+		let radius = f64::from(self.spacing_m.expect("a listing's setup is spaced, checked")) / std::f64::consts::PI.sqrt();
 		(radius * 10.).round() / 10.
 	}
 

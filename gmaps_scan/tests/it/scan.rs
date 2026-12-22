@@ -9,7 +9,6 @@ use gmaps_scan_core::{
 	pack::{Pack, PackAt},
 	scan::{Answer, Device, Incomparable, Rank, Read, Setup, Shape, Source, Target, Verdict},
 };
-use serde_json::json;
 
 use crate::{Answers, Dir, described, listed, named};
 
@@ -23,7 +22,7 @@ fn setup(depth: u8) -> Setup {
 		}),
 		terms: vec!["plombier".into(), "fuite d'eau".into()],
 		shape: Shape::Square { side: 3 },
-		spacing_m: 500,
+		spacing_m: Some(500),
 		center: testing::CENTER,
 		off: vec![8],
 		depth,
@@ -311,7 +310,7 @@ fn two_sources_agree_as_spearman_over_the_points_both_answered() {
 	assert_eq!((a[0].rho, a[0].points), (Some(1.), 5), "the same order is ρ 1 whatever the ranks");
 	assert_eq!((&a[1].term, a[1].rho, a[1].points), (&"fuite d'eau".to_owned(), None, 0), "nothing answered: no ρ");
 	assert_eq!(places.agreement(&read(maps(20), &[5, 4, 3, 2, 1]), "me").unwrap()[0].rho, Some(-1.));
-	let wider = Setup { spacing_m: 900, ..maps(20) };
+	let wider = Setup { spacing_m: Some(900), ..maps(20) };
 	assert_eq!(places.agreement(&read(wider, &[1]), "me"), Err(Incomparable::Grid));
 	assert!(
 		Setup {
@@ -380,7 +379,7 @@ fn an_answers_scan_reads_who_each_answer_names() {
 		site: Some("https://rival.fr".into()),
 	};
 	let answers = |engine: Engine, shape: Shape| Setup {
-		spacing_m: if engine.at_point() { 500 } else { 0 },
+		spacing_m: engine.at_point().then_some(500),
 		target: Some(Target {
 			site: Some("plomberie-moi.fr".into()),
 			..setup(20).target.unwrap()
@@ -398,7 +397,7 @@ fn an_answers_scan_reads_who_each_answer_names() {
 	assert!(answers(chat.clone(), Shape::Square { side: 3 }).check().is_err(), "a country engine on a grid");
 	assert!(
 		Setup {
-			spacing_m: 500,
+			spacing_m: Some(500),
 			..answers(chat.clone(), Shape::Rings { rings: 0 })
 		}
 		.check()
