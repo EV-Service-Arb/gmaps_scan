@@ -315,3 +315,48 @@ fn two_sources_agree_as_spearman_over_the_points_both_answered() {
 		.is_err()
 	);
 }
+
+/// Where a business loses and to whom: each place ranked above it at a cell, how often, how many of those
+/// took a top 3 it lacked, and how much nearer the searcher it stood there.
+#[test]
+fn a_scan_says_who_outranks_its_target_where() {
+	let s = Setup {
+		terms: vec!["plombier".into()],
+		..setup(20)
+	};
+	let points = s.points();
+	let mut cells = vec![vec![None; 9]];
+	let answer = |ids: &[&str]| {
+		Some(Answer {
+			ids: ids.iter().map(|s| (*s).to_owned()).collect(),
+			fetched_s: 1_800_000_000,
+		})
+	};
+	cells[0][0] = answer(&["x", "me"]);
+	cells[0][1] = answer(&["x", "y", "me"]);
+	cells[0][2] = answer(&["me", "x"]);
+	cells[0][6] = answer(&["x"]);
+	let x = Place {
+		id: "x".into(),
+		name: "Plomberie X".into(),
+		at: points[0].at,
+		address: None,
+		rating: Some(4.8),
+		reviews: 120,
+		website: None,
+		phone: None,
+		status: None,
+		kind: None,
+	};
+	let read = Read { setup: s, cells, places: vec![x] };
+	let above = read.above("me", &[0]);
+	assert_eq!(
+		above.iter().map(|a| (a.id.as_str(), a.cells, a.takes)).collect::<Vec<_>>(),
+		[("x", 3, 1), ("y", 1, 0)],
+		"{above:?}"
+	);
+	// x stands on point 0: 707 m nearer there, level at point 1, 293 m further at point 6; "me" is at the centre
+	let nearer = above[0].nearer_m.expect("both points held");
+	assert!((nearer - (2. * 500f64.hypot(500.) - 1000.) / 3.).abs() < 1., "{nearer}");
+	assert_eq!(above[1].nearer_m, None, "y's point is not held");
+}

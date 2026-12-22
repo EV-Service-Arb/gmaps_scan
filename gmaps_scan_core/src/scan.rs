@@ -333,6 +333,57 @@ impl Read {
 		out
 	}
 
+	/// Every business ranked above `id` at a cell of `terms`, most cells first: where `id` loses, and to whom.
+	pub fn above(&self, id: &str, terms: &[usize]) -> Vec<Above> {
+		let depth = usize::from(self.setup.depth);
+		let points = self.setup.points();
+		let places = self.by_id();
+		let at = |x: &str| {
+			places
+				.get(x)
+				.map(|p| p.at)
+				.or_else(|| self.setup.target.as_ref().filter(|t| t.place_id == x).map(|t| [t.at.lat, t.at.lng]))
+		};
+		let mut out: Vec<(Above, Vec<f64>)> = Vec::new();
+		let mut index: HashMap<&str, usize> = HashMap::new();
+		for &t in terms {
+			for (p, a) in self.cells[t].iter().enumerate() {
+				let Some(a) = a else { continue };
+				let ids = &a.ids[..a.ids.len().min(depth)];
+				let mine = ids.iter().position(|x| x == id);
+				for (r, x) in ids[..mine.unwrap_or(ids.len())].iter().enumerate() {
+					let i = *index.entry(x.as_str()).or_insert_with(|| {
+						out.push((
+							Above {
+								id: x.clone(),
+								cells: 0,
+								takes: 0,
+								nearer_m: None,
+							},
+							Vec::new(),
+						));
+						out.len() - 1
+					});
+					let (above, edges) = &mut out[i];
+					above.cells += 1;
+					above.takes += usize::from(r < 3 && mine.is_none_or(|m| m >= 3));
+					if let (Some(theirs), Some(ours)) = (at(x), at(id)) {
+						edges.push(metres(points[p].at, ours) - metres(points[p].at, theirs));
+					}
+				}
+			}
+		}
+		let mut out: Vec<Above> = out
+			.into_iter()
+			.map(|(mut a, edges)| {
+				a.nearer_m = (!edges.is_empty()).then(|| edges.iter().sum::<f64>() / edges.len() as f64);
+				a
+			})
+			.collect();
+		out.sort_by(|a, b| b.cells.cmp(&a.cells).then(b.takes.cmp(&a.takes)).then_with(|| a.id.cmp(&b.id)));
+		out
+	}
+
 	/// `id`'s figures in each quadrant about the centre, a point on an axis in every quadrant it borders;
 	/// `pressure` is a study's percentile per point of [`Setup::points`], when one covers them.
 	pub fn quadrants(&self, id: &str, terms: &[usize], pressure: Option<&[f64]>) -> [Quadrant; 4] {
@@ -411,6 +462,25 @@ impl Read {
 	pub fn by_id(&self) -> HashMap<&str, &Place> {
 		self.places.iter().map(|p| (p.id.as_str(), p)).collect()
 	}
+}
+
+/// A business ranked above another at some cells ([`Read::above`]).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Above {
+	pub id: String,
+	/// The cells it is ranked above the other at.
+	pub cells: usize,
+	/// Of those, where it is in the top 3 and the other is not.
+	pub takes: usize,
+	/// Over those cells, how much nearer the searcher it stood than the other, mean metres; none where either's
+	/// point is not held.
+	pub nearer_m: Option<f64>,
+}
+
+/// Flat about their middle: a grid's few kilometres.
+fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {
+	let lat = (a[0] + b[0]) / 2.;
+	((a[0] - b[0]) * M_PER_DEG).hypot((a[1] - b[1]) * M_PER_DEG * lat.to_radians().cos())
 }
 
 /// Two scans' agreement on one term.
