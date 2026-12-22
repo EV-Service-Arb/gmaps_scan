@@ -99,6 +99,7 @@ xdg = "3.0.0"
 
 # gmaps_scan_listing, gmaps_scan_pack and gmaps_scan_keywords: Google Places and DataForSEO over HTTPS, and Maps read in a headless Chromium of its own
 browser_manipulation = "0.5.0"
+celes = "3.0.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] } # ring, not aws-lc: aws-lc-sys rebuilds a bundled C library per target dir
 url = "2.5.8"

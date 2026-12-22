@@ -47,13 +47,6 @@ pub enum Refused {
 	Run(String),
 }
 
-/// Keyword data a host held under a request it was once keyed by, re-expressed as the ask it answers and its
-/// neutral form; none for a request no keyword data was ever kept under; an error for an answer that is a refusal.
-// shortcut: exists for the hosts' caches' migrations, out once no cache holds such a row
-pub fn rekeyed(url: &str, body: &str, answer: &serde_json::Value) -> eyre::Result<Option<(Ask, serde_json::Value)>> {
-	dataforseo::rekeyed(url, body, answer)
-}
-
 enum Source {
 	DataForSeo(dataforseo::Account),
 }

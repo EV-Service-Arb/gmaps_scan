@@ -9,22 +9,19 @@
 //! 20000 with `tasks: []` (seen live, billed nothing)      → Ask
 //! the task refused otherwise                              → Ask
 //! `result: null`                                          → Google Ads knows none of them
+//! a country Google Ads has no criterion for               → Ask
 //! ```
+//! A country is Google Ads' criterion `2000 + its ISO 3166-1 numeric code`.
 use std::time::Duration;
 
 use eyre::WrapErr;
-use gmaps_scan_core::{
-	LatLng,
-	keywords::{Ask, Keyword, Terms},
-};
+use gmaps_scan_core::keywords::{Ask, Keyword, Terms};
 use serde_json::{Value, json};
 
 use crate::Refused;
 
 const IDEAS: &str = "/v3/keywords_data/google_ads/keywords_for_keywords/live";
 const VOLUMES: &str = "/v3/keywords_data/google_ads/search_volume/live";
-/// Where keyword data was once kept under DataForSEO's own request.
-const API: &str = "https://api.dataforseo.com";
 
 /// "No Search Results": the task answered, of nothing.
 const NOTHING: u64 = 40102;
@@ -41,7 +38,7 @@ impl Account {
 			Ask::Ideas(t) => (IDEAS, t),
 			Ask::Volumes(t) => (VOLUMES, t),
 		};
-		keywords(&self.asked(path, keywords_body(terms)).await?)
+		keywords(&self.asked(path, keywords_body(terms)?).await?)
 	}
 
 	/// The answer to `body` at `path`, once the request and its one task were both answered.
@@ -114,8 +111,9 @@ fn said(v: &Value) -> String {
 	}
 }
 
-fn keywords_body(k: &Terms) -> Value {
-	json!([{ "keywords": k.keywords, "location_coordinate": format!("{},{}", k.at.lat, k.at.lng), "language_code": k.language }])
+fn keywords_body(k: &Terms) -> Result<Value, Refused> {
+	let country = celes::Country::from_alpha2(&k.country).map_err(|_| Refused::Ask(format!("Google Ads has no country {:?}", k.country)))?; //IGNORED_ERROR: celes' error only restates the code
+	Ok(json!([{ "keywords": k.keywords, "location_code": 2000 + country.value, "language_code": k.language }]))
 }
 
 /// Each keyword a Google Ads task gives, with its volume and competition.
@@ -139,43 +137,4 @@ pub(crate) fn keywords(answer: &Value) -> Result<Vec<Keyword>, Refused> {
 			.collect(),
 		r => Err(changed(format!("its result is not a list: {r}"))),
 	}
-}
-
-pub(crate) fn rekeyed(url: &str, body: &str, answer: &Value) -> eyre::Result<Option<(Ask, Value)>> {
-	let parsed: Value = serde_json::from_str(body).wrap_err_with(|| format!("{url}: its body is not JSON: {body}"))?;
-	// as keyword data was kept while it was one of several asks, its terms under the ask's own tag
-	let held = |terms: &Value| -> eyre::Result<Terms> {
-		let mut t = terms.clone();
-		t.as_object_mut().ok_or_else(|| eyre::eyre!("{url}: {body} is not an ask"))?.remove("seo");
-		serde_json::from_value(t).wrap_err_with(|| format!("{url}: {body} is not keywords' ask"))
-	};
-	let legacy = |path: &str| -> eyre::Result<(Terms, Value)> {
-		let task = &parsed[0];
-		let text = |k: &str| task[k].as_str().ok_or_else(|| eyre::eyre!("{url}: no {k} in {body}"));
-		let at = text("location_coordinate")?;
-		let c: Vec<f64> = at
-			.split(',')
-			.map(|c| c.parse::<f64>().wrap_err_with(|| format!("{url}: {at} is not a point")))
-			.collect::<eyre::Result<_>>()?;
-		eyre::ensure!(c.len() == 2, "{url}: {at} is not a point");
-		let words: Vec<String> = serde_json::from_value(task["keywords"].clone()).wrap_err_with(|| format!("{url}: its keywords in {body}"))?;
-		let terms = Terms::try_new(&words, LatLng { lat: c[0], lng: c[1] }, text("language_code")?).map_err(|e| eyre::eyre!("{url}: {}", e.0))?;
-		let held = keywords(answer).map_err(|e| eyre::eyre!("{url} {body}: a held refusal ({path}): {e}"))?;
-		Ok((terms, serde_json::to_value(held)?))
-	};
-	Ok(Some(match url.strip_prefix(API) {
-		Some(IDEAS) => {
-			let (t, a) = legacy(IDEAS)?;
-			(Ask::Ideas(t), a)
-		}
-		Some(VOLUMES) => {
-			let (t, a) = legacy(VOLUMES)?;
-			(Ask::Volumes(t), a)
-		}
-		_ => match url {
-			"seo:keyword_ideas" => (Ask::Ideas(held(&parsed)?), answer.clone()),
-			"seo:keyword_volumes" => (Ask::Volumes(held(&parsed)?), answer.clone()),
-			_ => return Ok(None),
-		},
-	}))
 }

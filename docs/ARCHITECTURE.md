@@ -246,7 +246,8 @@ some keywords, and their monthly volumes — is no Maps data: `gmaps_scan_keywor
 `core::keywords::Ask` for a host that asks it, of the same shape and sharing nothing with the pack. Its refusals are two: `Ask` (this ask alone, asked again on a resume) and `Run`
 (nothing more until a person fixes it: an account, a balance, Google's walls, the browser). An answer is
 held under its ask, so a host switching source invalidates and duplicates nothing it holds; what was held
-under a source's own request is rekeyed once, when its cache opens. What that costs:
+under a source's own request is rekeyed once, when its cache opens (a pack's; keyword data asked at a point is
+not an ask of a country, and stays unread). What that costs:
 - a scan resumed after its host switched source reads orderings of both, and nothing says which answered
   which cell: two sources rank differently (personalisation, viewport, Maps' limited view);
 - the depth is in the key: an ask to 20 does not read a held answer to 100;
