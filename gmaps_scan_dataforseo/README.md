@@ -1,6 +1,6 @@
-DataForSEO's API on an account of its host's: a request of one task ([`Account::asked`]), and what its status
-codes say ([`task`]), read here once for every family of asks DataForSEO answers. What a task's result reads as
-is each answering crate's own.
+DataForSEO's API on an account of its host's: a request of one task ([`Account::asked`]), what its status
+codes say ([`task`]), and a place as a Maps SERP or a profile describes it ([`organic`], [`described`]). Any other
+result is its answering crate's to read.
 
 ```text
 the request refused (any status but 20000)              → Run

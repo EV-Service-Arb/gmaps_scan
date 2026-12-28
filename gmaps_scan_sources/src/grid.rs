@@ -369,7 +369,7 @@ fn places_of(a: &Archive, work: &Work) -> Result<IndexMap<String, (u64, Vec<Shar
 /// and running the same code over it needs no such promise.
 fn sharded(a: &Archive, work: &Work) -> Result<PathBuf> {
 	let dir = work.derived("data/shards", &Work::digest(&[a.url, a.member, &SHARD.to_string()]))?;
-	if dir.exists() {
+	if Sharding::whole(&dir)? {
 		return Ok(dir);
 	}
 	let path = work.archive(a.url)?;
@@ -430,6 +430,8 @@ pub(crate) struct Sharding {
 	held: HashMap<Shard, csv::Writer<Vec<u8>>>,
 }
 impl Sharding {
+	/// How many files a finished directory has, itself one.
+	const FILES: &str = "files";
 	/// A country's shards at once in memory, and each file opened a few times.
 	const FLUSH: usize = 8 << 10;
 
@@ -461,18 +463,44 @@ impl Sharding {
 		Ok(())
 	}
 
+	/// `dir` holds every file it was written with. One that lacks any, or was written before that was told, is
+	/// to be derived again: a shard that is gone reads as ground nobody lives on.
+	pub(crate) fn whole(dir: &Path) -> Result<bool> {
+		if !dir.exists() {
+			return Ok(false);
+		}
+		let told = match std::fs::read_to_string(dir.join(Self::FILES)) {
+			Ok(n) => Some(n.parse::<usize>().wrap_err_with(|| format!("{} keeps {n:?} as a count of files", dir.display()))?),
+			Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+			Err(e) => return Err(e).wrap_err_with(|| format!("reading {}", dir.display())),
+		};
+		Ok(told == Some(files(dir)?))
+	}
+
 	/// Into place, and how many shards it wrote.
 	pub(crate) fn finish(self) -> Result<usize> {
 		for (shard, w) in &self.held {
 			append(&self.part, *shard, w.get_ref())?;
 		}
+		std::fs::write(self.part.join(Self::FILES), (files(&self.part)? + 1).to_string())?; // this one too
+		// another scan of the same source got there first, and its shards are these
+		if Self::whole(&self.dir)? {
+			std::fs::remove_dir_all(&self.part).wrap_err_with(|| format!("removing {}", self.part.display()))?;
+			return Ok(self.held.len());
+		}
+		if self.dir.exists() {
+			std::fs::remove_dir_all(&self.dir).wrap_err_with(|| format!("removing {}, which is not whole", self.dir.display()))?;
+		}
 		if let Err(e) = std::fs::rename(&self.part, &self.dir) {
-			// another scan of the same source got there first, and its shards are these
-			ensure!(self.dir.exists(), "renaming {} into place: {e}", self.part.display());
+			ensure!(Self::whole(&self.dir)?, "renaming {} into place: {e}", self.part.display());
 			std::fs::remove_dir_all(&self.part).wrap_err_with(|| format!("removing {}", self.part.display()))?;
 		}
 		Ok(self.held.len())
 	}
+}
+
+fn files(dir: &Path) -> Result<usize> {
+	Ok(std::fs::read_dir(dir).wrap_err_with(|| format!("listing {}", dir.display()))?.count())
 }
 
 fn append(part: &Path, shard: Shard, bytes: &[u8]) -> Result<()> {

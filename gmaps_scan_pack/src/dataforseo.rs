@@ -2,11 +2,10 @@
 //! answered of nothing, or with `items: null`, is Maps listing nothing there.
 use eyre::WrapErr;
 use gmaps_scan_core::{
-	Kind, Place, Status,
 	ask::Refused,
 	pack::{Pack, PackAt},
 };
-use gmaps_scan_dataforseo::{Account, task};
+use gmaps_scan_dataforseo::{Account, organic};
 use serde_json::{Value, json};
 
 const MAPS: &str = "/v3/serp/google/maps/live/advanced";
@@ -37,19 +36,8 @@ fn maps_body(
 	}])
 }
 
-/// A Maps SERP's organic places in its order: Places' id, else `cid:` and Google's CID where Maps gives
-/// it none; each as its item describes it.
 pub(crate) fn read(answer: &Value) -> Result<Pack, Refused> {
-	let task = task(answer)?;
-	let changed = |why: String| Refused::Run(format!("DataForSEO's SERP no longer reads as a pack: {why}"));
-	let items = match &task["result"][0]["items"] {
-		Value::Null => return Ok(Pack::default()), // Maps found nothing there
-		items => items.as_array().ok_or_else(|| changed(format!("its items are not a list: {items}")))?,
-	};
-	let mut organic: Vec<&Value> = items.iter().filter(|i| i["type"] == "maps_search").collect();
-	organic.sort_by_key(|i| i["rank_group"].as_u64());
-	let places = organic.into_iter().map(|i| described(i).map_err(changed)).collect::<Result<_, _>>()?;
-	Ok(Pack { places })
+	Ok(Pack { places: organic(answer)? })
 }
 
 pub(crate) fn rekeyed(url: &str, body: &str, answer: &Value) -> eyre::Result<Option<(PackAt, Value)>> {
@@ -90,41 +78,4 @@ pub(crate) fn rekeyed(url: &str, body: &str, answer: &Value) -> eyre::Result<Opt
 		}
 		_ => Ok(None),
 	}
-}
-
-/// A SERP item's place: Places' id, else `cid:` and Google's CID.
-fn described(i: &Value) -> Result<Place, String> {
-	let text = |v: &Value| v.as_str().map(str::to_owned);
-	let id = match (i["place_id"].as_str(), i["cid"].as_str()) {
-		(Some(id), _) => id.to_owned(),
-		(None, Some(cid)) => format!("cid:{cid}"),
-		(None, None) => return Err(format!("an item names no place: {i}")),
-	};
-	Ok(Place {
-		name: text(&i["title"]).ok_or_else(|| format!("{id} has no title"))?,
-		at: [
-			i["latitude"].as_f64().ok_or_else(|| format!("{id} has no latitude"))?,
-			i["longitude"].as_f64().ok_or_else(|| format!("{id} has no longitude"))?,
-		],
-		address: text(&i["address"]),
-		rating: i["rating"]["value"].as_f64(),
-		reviews: match &i["rating"]["votes_count"] {
-			Value::Null => 0, // Maps gives no count where nobody reviewed it
-			n => n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| format!("{id}'s review count is {n}"))?,
-		},
-		website: text(&i["url"]),
-		phone: text(&i["phone"]),
-		status: match i["work_hours"]["current_status"].as_str() {
-			None => None,
-			Some("open" | "close") => Some(Status::Operational),
-			Some("temporarily_closed") => Some(Status::ClosedTemporarily),
-			Some("closed_forever") => Some(Status::ClosedPermanently),
-			Some(s) => return Err(format!("{id}'s status is {s:?}")),
-		},
-		kind: text(&i["category"]).map(|label| Kind::Category {
-			id: i["category_ids"][0].as_str().map(|c| format!("gcid:{c}")),
-			label,
-		}),
-		id,
-	})
 }

@@ -8,17 +8,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eyre::{Result, WrapErr, bail, ensure};
 use gmaps_scan_core::{
-	Area, Around, Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, MAX_PRECISION, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, Reach, SamplingOut, Scale,
-	Searches, TierOut,
+	Ask, Category, Column, Country, Definition, Expr, LatLng, Layer, LayerOut, MAX_PRECISION, Model, Node, NodeOut, Notice, Payload, Poi, PoiOut, Reach, SamplingOut, Scale, Searches,
+	TierOut,
 	grid::Bbox,
 	model::CUTOFF,
 	payload,
 	postal::Postal,
-	rank::{self, Biz, Feats, Rank, Shop},
+	rank::{self, Biz, Feats, Rank},
 };
-pub use gmaps_scan_sources::{Answered, Held, Ranking, Work, scan};
+pub use gmaps_scan_sources::{Answered, Held, Work, harvest, scan};
 use gmaps_scan_sources::{
-	Frame, GridSource, Ground, Lattice, grid, harvest,
+	Frame, GridSource, Ground, Lattice, Ranking, Region, grid,
 	lattice::{self, Tiles},
 	poi, probe,
 };
@@ -323,58 +323,6 @@ impl Study {
 	}
 }
 
-/// What is held of how Google orders competitors in one area's frame, for a fit to read.
-pub struct Evidence {
-	pub shops: Vec<Shop>,
-	/// Administrative labels in the frame.
-	pub places: Vec<String>,
-	pub rankings: Vec<Ranking>,
-}
-
-/// Every ordering `work`'s [`Held`] holds, each read off its own request, in the context of the
-/// smallest of `areas`' frames holding where it was asked from: each read once. Out of what is held,
-/// so it costs nothing.
-pub fn harvest(areas: &[Area], work: &Work) -> Result<Vec<Evidence>> {
-	let held = harvest::held(work)?;
-	let mut framed: Vec<(Frame, Vec<String>)> = Vec::new();
-	for area in areas {
-		let study = load(&Definition { area: area.clone(), category: None })?;
-		let Ground { frame, .. } = lattice::ground(&study.def, study.grid.source, study.grid.vintage, work)?;
-		if framed.iter().any(|(f, _)| *f == frame) {
-			continue;
-		}
-		let grid = grid::load(study.grid.source, study.grid.vintage, frame.bbox(), work)?;
-		let places = grid.cells.iter().filter(|c| frame.contains(c.centre())).map(|c| c.place.clone()).collect();
-		framed.push((frame, places));
-	}
-	let mut rankings: Vec<Vec<Ranking>> = vec![Vec::new(); framed.len()];
-	let (all, mut outside) = (held.rankings.len(), 0);
-	for r in held.rankings {
-		let at = match r.from {
-			Around::Tile(b) => [(b.lat[0] + b.lat[1]) / 2., (b.lon[0] + b.lon[1]) / 2.],
-			Around::Near { at, .. } => at,
-		};
-		match (0..framed.len())
-			.filter(|&i| framed[i].0.contains(at))
-			.min_by(|&a, &b| framed[a].0.radius_m.total_cmp(&framed[b].0.radius_m))
-		{
-			Some(i) => rankings[i].push(r),
-			None => outside += 1,
-		}
-	}
-	eprintln!("{all} orderings held, {outside} of them asked outside every area");
-	Ok(framed
-		.into_iter()
-		.zip(rankings)
-		.filter(|(_, r)| !r.is_empty())
-		.map(|((frame, places), rankings)| Evidence {
-			shops: held.shops.iter().filter(|s| frame.contains([s.lat, s.lng])).cloned().collect(),
-			places,
-			rankings,
-		})
-		.collect())
-}
-
 /// A definition over its country's base, the area on top, then the category's demand columns and
 /// layers after the base's.
 pub fn load(def: &Definition) -> Result<Study> {
@@ -597,7 +545,7 @@ fn observed(pois: &[Poi], nodes: &[[f64; 2]], rankings: &[Ranking], terms: &[(St
 	}
 	let by_id: std::collections::HashMap<&str, usize> = pois.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
 	for r in rankings {
-		let Around::Near { at, .. } = r.from else { continue };
+		let Region::Point(at) = r.from else { continue };
 		let (Some(n), Some((_, w))) = (nodes.iter().position(|o| *o == at), terms.iter().find(|(t, _)| *t == r.term)) else {
 			continue;
 		};

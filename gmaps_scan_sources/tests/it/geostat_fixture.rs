@@ -83,6 +83,22 @@ fn the_archive_is_read_once() {
 	}
 }
 
+/// A shard gone from the cache is derived again, never read as ground nobody lives on.
+#[test]
+fn a_shard_gone_is_derived_again() {
+	let (dir, work) = work_with_fixture("pruned");
+	let bbox = Bbox { lat: [47.0, 47.3], lon: [9.4, 9.8] };
+	let all = grid::load(GridSource::Geostat1km, 2021, bbox, &work).unwrap().len();
+	let shards = std::fs::read_dir(dir.path().join("data/shards")).unwrap().next().unwrap().unwrap().path();
+	let shard = std::fs::read_dir(&shards)
+		.unwrap()
+		.map(|e| e.unwrap().path())
+		.find(|p| p.file_name().unwrap().to_str().unwrap().contains('_'))
+		.unwrap();
+	std::fs::remove_file(shard).unwrap();
+	assert_eq!(grid::load(GridSource::Geostat1km, 2021, bbox, &work).unwrap().len(), all);
+}
+
 /// A vintage with no archive behind it is an error, not an empty map.
 #[test]
 fn unknown_vintage() {

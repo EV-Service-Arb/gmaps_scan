@@ -16,7 +16,7 @@ pub mod pull;
 pub mod rank;
 pub mod scan;
 
-pub use ask::{Around, Ask, DEPTH_STEP, Fields, Key, Kind, Listed, Listee, Listing, MAX_DEPTH, Place, Status, Via};
+pub use ask::{Around, Ask, DEPTH_STEP, Fields, Key, Kind, Listed, Listee, Listing, MAX_DEPTH, Place, Profile, Status, Via};
 pub use definition::{
 	Additional, Area, Category, Column, Country, Cover, Definition, Demand, Excluded, Gcid, Invalid, Keyword, LatLng, Layer, MAX_PRECISION, Node, Reach, Sampling, Searches, keywords,
 	trade_keyword, weighed,

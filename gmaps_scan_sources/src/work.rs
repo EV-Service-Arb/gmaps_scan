@@ -211,10 +211,6 @@ impl Work {
 		self.held.nodes(within)
 	}
 
-	pub(crate) fn every(&self) -> Result<Vec<Answered>> {
-		self.held.every()
-	}
-
 	/// A cached GET, and when the answer was written.
 	pub fn cached_get(&self, url: &str, dst: &str) -> Result<(serde_json::Value, SystemTime)> {
 		let dst = self.dir("data")?.join(dst);

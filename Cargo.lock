@@ -2352,6 +2352,7 @@ dependencies = [
  "eyre",
  "gmaps_scan",
  "gmaps_scan_core",
+ "gmaps_scan_rank",
  "gmaps_scan_sources",
  "insta",
  "schemars",

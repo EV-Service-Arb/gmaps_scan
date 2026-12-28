@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use eyre::WrapErr;
-use gmaps_scan_core::{Around, Ask, Country, Fields, Key, Kind, Listed, Listee, Listing, Place, Status};
+use gmaps_scan_core::{Around, Ask, Country, Fields, Key, Kind, Listed, Listee, Listing, Place, Profile, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -258,6 +258,16 @@ pub(crate) fn described(p: &Value) -> Result<Place, String> {
 			id,
 			label: text(&p["primaryTypeDisplayName"]["text"]),
 		}),
+		profile: Profile {
+			also: p["types"].as_array().map(|t| {
+				t.iter()
+					.filter_map(Value::as_str)
+					.filter(|t| Some(*t) != p["primaryType"].as_str())
+					.map(|t| Kind::Type { id: t.to_owned(), label: None })
+					.collect()
+			}),
+			..Profile::default()
+		},
 	})
 }
 

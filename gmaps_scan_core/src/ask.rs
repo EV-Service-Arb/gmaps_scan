@@ -60,7 +60,7 @@ impl Ask {
 
 /// What an answer is held under: its ask, less how far and how fully a listing is read, where it is
 /// asked from and where a place was seen. A held answer serves every ask it covers (`_sources`), and one
-/// asked again replaces it.
+/// asked again is a version of it, the latest serving.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Key {
@@ -110,6 +110,21 @@ pub struct Listed {
 	/// its depth may hold fewer.
 	pub more: bool,
 }
+impl Listed {
+	/// The list is Google Maps' own and not the Places API's: [`Kind`] is in its describer's words, and only
+	/// Maps' names a profile's category. One nobody carries a category in reads as the API's.
+	pub fn by_maps(&self) -> bool {
+		self.places.iter().any(|p| {
+			matches!(
+				p,
+				Listee::Place(Place {
+					kind: Some(Kind::Category { .. }),
+					..
+				})
+			)
+		})
+	}
+}
 
 /// A place a listing names: by its id, or described where the answer describes it.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -144,6 +159,22 @@ pub struct Place {
 	/// None where the answer says nothing of it.
 	pub status: Option<Status>,
 	pub kind: Option<Kind>,
+	#[serde(default)]
+	pub profile: Profile,
+}
+
+/// What else an answer told of a place, which a fit may read and no map draws. Each none where it did not say.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+	/// Its kinds past [`Place::kind`], in the same vocabulary; empty: it has no other.
+	pub also: Option<Vec<Kind>>,
+	/// It was open when asked.
+	pub open: Option<bool>,
+	pub claimed: Option<bool>,
+	pub photos: Option<u32>,
+	/// Reviews of one star to five.
+	pub stars: Option<[u32; 5]>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -198,7 +229,7 @@ impl std::fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// Who answers a run's listings and places: a person's choice per run, of those its host configured.
-/// Who answered is never held.
+/// Who answered is no part of a key; a listing's own words tell it ([`Listed::by_maps`]).
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize, strum::EnumString, strum::IntoStaticStr, strum::VariantArray)]
 #[serde(rename_all = "snake_case")]

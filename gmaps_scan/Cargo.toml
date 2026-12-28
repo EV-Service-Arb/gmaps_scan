@@ -24,6 +24,7 @@ zip = { workspace = true, optional = true }
 [dev-dependencies]
 gmaps_scan = { path = ".", features = ["testing"] }
 
+gmaps_scan_rank.workspace = true
 insta.workspace = true
 
 [lints]

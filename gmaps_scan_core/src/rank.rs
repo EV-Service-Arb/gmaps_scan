@@ -1,19 +1,14 @@
 //! How much one competitor counts, fitted rather than guessed.
 //!
-//! Google hands back an ordering. Plackett–Luce over those orderings, in Cox partial-likelihood
-//! form, turns them into a strength per business — truncation after the page cap needs no extra
-//! machinery, the sum simply stops. `gmaps_scan fit` runs the Adam loop offline and writes [`COEF`]
-//! back here; everything below is the mechanism both it and the browser read.
+//! `gmaps_scan fit` (`_rank`) learns [`COEF`] from the orderings Google hands back; everything below is what
+//! both it and the browser read.
 //!
 //! ```text
 //!   score_i = COEF · x_i          strength_i = exp(score_i)
-//!   nll     = − Σ_obs Σ_{k<K} [ score_(k) − logsumexp{ score_j : j not yet placed } ]
 //! ```
-//!
-//! No intercept: PL is shift-invariant and an intercept random-walks under Adam.
 use eyre::{Result, ensure};
 
-use crate::payload::Poi;
+use crate::{Place, payload::Poi};
 
 /// `log1p(n_rev)`, shrunk rating deviation, name↔term containment, the name carries a place label,
 /// node→business distance in km.
@@ -31,11 +26,6 @@ pub const COEF: [f64; N] = [0.4536, 1.4674, 1.7023, -0.3212, -0.2838];
 /// The catchment the fitted distance term implies: `exp(COEF[DIST]·d_km) = exp(−d/λ)`, the decay
 /// pressure applies.
 pub const LAMBDA_M: f64 = -1000. / COEF[DIST];
-/// Only the top few slots are a decision; nobody's choice turns on rank 18 against 19. The
-/// denominator still runs over the whole returned set — the losers are what identify the
-/// coefficients.
-pub const K: usize = 5;
-
 const _: () = assert!(COEF[DIST] < 0., "a fit whose distance term is not negative is refused by `Fit::check`");
 /// Reviews of prior mass in the rating shrinkage. A shop with this many reviews sits halfway
 /// between its own rating and the area's.
@@ -53,25 +43,14 @@ pub struct Biz<'a> {
 	pub lng: f64,
 }
 
-/// A business as a fit reads one, owned.
-#[derive(Clone, Debug)]
-pub struct Shop {
-	pub id: String,
-	pub name: String,
-	pub n_rev: f64,
-	pub rating: Option<f64>,
-	pub lat: f64,
-	pub lng: f64,
-}
-
-impl<'a> From<&'a Shop> for Biz<'a> {
-	fn from(s: &'a Shop) -> Self {
+impl<'a> From<&'a Place> for Biz<'a> {
+	fn from(p: &'a Place) -> Self {
 		Self {
-			name: &s.name,
-			n_rev: s.n_rev,
-			rating: s.rating,
-			lat: s.lat,
-			lng: s.lng,
+			name: &p.name,
+			n_rev: f64::from(p.reviews),
+			rating: p.rating,
+			lat: p.at[0],
+			lng: p.at[1],
 		}
 	}
 }
@@ -90,7 +69,7 @@ impl<'a> From<&'a Poi> for Biz<'a> {
 
 /// The study-wide constants a feature vector is read against. Carries no coefficients: the fit
 /// needs features before it has any.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Feats {
 	/// Shrinkage target: the mean rating over the inventory.
 	mu: f64,
@@ -186,40 +165,6 @@ pub fn divisors(tier: &[usize], raw: &[f64], tiers: usize) -> Result<Vec<Option<
 		.collect()
 }
 
-/// One observed ordering. The first `ranked` feature vectors are in the order Places returned them;
-/// the rest are the remainder of the choice set, which is what identifies the coefficients.
-#[derive(Clone, Debug)]
-pub struct Obs {
-	pub x: Vec<[f64; N]>,
-	pub ranked: usize,
-}
-
-/// Negative log partial likelihood and its analytic gradient.
-pub fn nll_grad(obs: &[Obs], coef: &[f64; N]) -> (f64, [f64; N]) {
-	let (mut nll, mut grad) = (0., [0.; N]);
-	let mut s = Vec::new();
-	for o in obs {
-		s.clear();
-		s.extend(o.x.iter().map(|x| (0..N).map(|i| coef[i] * x[i]).sum::<f64>()));
-		for k in 0..o.ranked.min(K) {
-			let risk = &s[k..];
-			let hi = risk.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-			let lse = hi + risk.iter().map(|v| (v - hi).exp()).sum::<f64>().ln();
-			nll -= s[k] - lse;
-			for (sj, x) in risk.iter().zip(&o.x[k..]) {
-				let p = (sj - lse).exp();
-				for (g, xi) in grad.iter_mut().zip(x) {
-					*g += p * xi;
-				}
-			}
-			for (g, xi) in grad.iter_mut().zip(&o.x[k]) {
-				*g -= xi;
-			}
-		}
-	}
-	(nll, grad)
-}
-
 /// Lowercase and strip the accents a French shop name and a French query disagree about.
 pub fn fold(s: &str) -> String {
 	s.to_lowercase()
@@ -239,7 +184,7 @@ pub fn fold(s: &str) -> String {
 }
 
 /// Flat-earth, over one agglomeration — the same approximation `model` projects with.
-fn km(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub fn km(a: [f64; 2], b: [f64; 2]) -> f64 {
 	let m_per_deg = std::f64::consts::PI / 180. * R;
 	let dy = (b[0] - a[0]) * m_per_deg;
 	let dx = (b[1] - a[1]) * m_per_deg * ((a[0] + b[0]) / 2.).to_radians().cos();

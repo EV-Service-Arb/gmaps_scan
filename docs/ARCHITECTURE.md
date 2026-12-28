@@ -32,7 +32,7 @@ documents, never to the code.
    │ gmaps_scan_core                   no I/O, wasm-safe       │
    │   Definition · Category · Ask · Key · Via — the vocabulary│
    │   Reproject · CellId · Grid · Expr                        │
-   │   rank — features, Plackett–Luce, COEF, divisors          │
+   │   rank — features, COEF, divisors                         │
    │   Payload — the whole thin waist                          │
    │   model — Selection, unmet, capture, share, top-N         │
    │   scan — Setup · Read: figures, rivals, quadrants, moves  │
@@ -60,7 +60,7 @@ documents, never to the code.
            │                                     └─────────────────────────────────────────┘
    ┌───────┴──────────────────────────┐
    │ gmaps_scan_rank                  │
-   │   Observed · Strategy · Strength │
+   │   Corpus · Strategy · Strength   │
    │   Adam, k-fold, the league table │
    └──────────────────────────────────┘
 ```
@@ -151,7 +151,7 @@ in its key. A node within a twentieth of a step of a held one is that one, and a
 step is within a twentieth of that of the held node nearest its origin takes its step, so a new grid
 vintage asks what the old one bought. How far a listing was read and how fully it describes its places
 are in its answer, not its key: a held listing serves every ask it covers — read as deep or to its end,
-described where a description is asked — and one asked again replaces it.
+described where a description is asked — and one asked again is a version beside it, the latest serving.
 
 A pull is its host's, at a `Reach` it chooses and no definition carries: a depth, the places each sweep
 listing is read to (20 to 100 by 20; whoever answers refuses one it cannot read when quoted), a
@@ -181,13 +181,14 @@ round's, which are certain; the most it can, every tile to the precision; and be
 expected, what is held as it was answered and each root nothing is held of at the mean of those that
 are. Placement never counts a purchase.
 
-**Who answers is a run's, and never held.** A `Via` — Google Places or DataForSEO — answers a run's
+**Who answers is a run's, and no part of what is held.** A `Via` — Google Places or DataForSEO — answers a run's
 listings and places; a person picks it per run, among those its host configured, and a quote is in each
 one's units (Places requests, DataForSEO tasks), `gmaps_scan_listing` saying how many an ask spends at
 most. A place's id is one namespace whoever answered (Places' id, which Maps shares; else `cid:`). A
 refusal is a sentence: the provider's own words go to its host's terminal, and a spent Places key is a
 refusal of its own, which a host with other keys sits out. What that costs:
-- a study pulled over both reads both, and a fit pools both orderings: nothing says which answered which;
+- a study pulled over both reads both. A listing's own words say whose it is (`Listed::by_maps`): only Maps
+  names a profile's category;
 - a DataForSEO listing of a tile is Maps' list for a viewport, at the zoom whose measured viewport holds
   the tile, cut to the tile: what Maps lists past its depth in that viewport is behind it;
 - a host that charges for listings prices each Via's units by hand.
@@ -204,10 +205,19 @@ it is asked from; `pull::Progress` is what a host makes of that, so a map shows 
 `Work::since` is the pull's: an answer fetched before it is lacking. A refresh's is a window back from
 when it starts, so what a stopped one paid for is served to a retry within it.
 
-A fit harvests every version `Held::every` holds, each listing read off its key: its term, and the tile
-or the searcher's circle it is about; each is read in the context of the smallest area frame holding
-where it was asked from, and none outside every one.
-The CLI's areas are those of the definitions every `asks` and `build` keeps under
+A fit reads what is held and nothing else — no study, no area, no grid:
+
+```text
+Held::every ─▶ harvest ─▶ Evidence ─────────────▶ Corpus ─────────────▶ Fit · League
+               each off    orderings, and every    choice sets, each     one loss
+               its key     description, dated      place as it was then
+```
+
+A place is described by the answer nearest in time to the ordering: later reviews are what a rank brought.
+Google Maps' own list and the Places API's are read as one ranking under two noises: one model is fitted to
+both and one number picks it, Maps' orderings, which a customer sees, counting double.
+
+The CLI's axes are the definitions every `asks` and `build` keeps under
 `studies/<id>.json`. Its name is its bytes' SHA-256, which tells a definition of another
 format, whole and named as passed over, from a corrupt one, an error.
 
@@ -298,14 +308,15 @@ lattice snaps its nodes and step to, never returns it.
   implies. Nudging a coefficient because the map looks wrong turns a measurement back into the
   guess it replaced.
 - **A model earns the map out of sample.** `gmaps_scan strength` cross-validates every
-  entrant over the same orderings, held out by the region each was asked from, and refuses the table
-  if counting every competitor the same predicts Google as well. An in-sample likelihood cannot tell
+  entrant over the same orderings, held out by the ground each was asked from, and refuses the table
+  unless the fit beats counting every competitor the same by more than resampling that ground moves it. An in-sample likelihood cannot tell
   a fitted weight from a memorised one, and a memorised one paints a map that looks decided.
 - **Only a pull spends.** A listing, a place or a pack is bought by a pull a person pressed for — a
   study's, or a scan's — of the Via a person chose, unasked only under `--spend-real-quota-i-am-human`; a
   build, `fit` and `strength` read only what is held. A study that cannot be built out of that says so
   and opens on the rest.
-- **A billed answer is bought once.** Billed answers are kept in the CLI's queries cache, outside the
+- **A billed answer is bought once, and never lost.** One asked again is kept beside the last: what changed
+  between two is evidence no later ask can buy. Billed answers are kept in the CLI's queries cache, outside the
   work dir, since they were paid for. Bulk archives are free and cache in the work dir alone — the INSEE
   archive is ~87 MB. A 200 that is a refusal is never kept: it would answer for its request.
 - **Nothing in that cache expires.** An answer older than its kind's configured age is served anyway,

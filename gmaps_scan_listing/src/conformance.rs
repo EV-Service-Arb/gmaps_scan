@@ -50,6 +50,7 @@ fn every_provider_lists_a_tile_in_one_form() {
 	let by_places = places::listed(&[page.clone()], places::listees(&page, Fields::Described).unwrap(), 20);
 	lists(&by_places, clermont, 20);
 	assert!(!by_places.more, "no page behind it");
+	assert!(!by_places.by_maps(), "the API's own list");
 	let Listee::Place(p) = &by_places.places[0] else { unreachable!("checked") };
 	assert!(matches!(&p.kind, Some(Kind::Type { .. })), "Places describes by its types: {p:?}");
 
@@ -57,6 +58,7 @@ fn every_provider_lists_a_tile_in_one_form() {
 	let by_dataforseo = dataforseo::listed(&serp, Around::Tile(TILE), 100).unwrap();
 	lists(&by_dataforseo, TILE, 100);
 	assert_eq!(by_dataforseo.places.len(), 8, "the viewport's 31, those inside the tile");
+	assert!(by_dataforseo.by_maps());
 	assert!(!by_dataforseo.more, "Maps listed 31 of the 100 read: all there is");
 	let Listee::Place(p) = &by_dataforseo.places[0] else { unreachable!("checked") };
 	assert!(
@@ -82,6 +84,19 @@ fn a_place_is_described_alike_by_each() {
 			label: "Plombier".into()
 		})
 	);
+	let category = |id: &str, label: &str| Kind::Category {
+		id: Some(id.into()),
+		label: label.into(),
+	};
+	assert_eq!(
+		profile.profile.also,
+		Some(vec![
+			category("gcid:furnace_repair_service", "Service de réparation de chaudières"),
+			category("gcid:heating_contractor", "Chauffagiste"),
+			category("gcid:sanitation_service", "Service d'assainissement"),
+		])
+	);
+	assert_eq!(profile.profile.stars.map(|s| s.iter().sum::<u32>()), Some(profile.reviews));
 	assert!(profile.website.is_some(), "{profile:?}");
 	assert!(profile.phone.is_some(), "{profile:?}");
 	assert!(profile.address.is_some(), "{profile:?}");
@@ -89,8 +104,8 @@ fn a_place_is_described_alike_by_each() {
 	let in_listing = listed.places.iter().find(|p| p.id() == profile.id).expect("the profile is of a place the tile listed");
 	let Listee::Place(in_listing) = in_listing else { unreachable!("described") };
 	assert_eq!(
-		(&in_listing.name, in_listing.kind.as_ref()),
-		(&profile.name, profile.kind.as_ref()),
+		(&in_listing.name, in_listing.kind.as_ref(), &in_listing.profile.also),
+		(&profile.name, profile.kind.as_ref(), &profile.profile.also),
 		"a listing and a profile describe one place alike"
 	);
 	assert!(
@@ -101,6 +116,9 @@ fn a_place_is_described_alike_by_each() {
 	let by_places: Place = places::described(&places("tile")["places"][0]).unwrap();
 	assert!(by_places.id.starts_with("ChIJ"));
 	assert!(!by_places.name.is_empty());
+	let also = by_places.profile.also.expect("Places tells a place's types");
+	assert!(also.iter().any(|k| k.id() == Some("general_contractor")), "{also:?}");
+	assert!(!also.iter().any(|k| k.id() == by_places.kind.as_ref().and_then(Kind::id)), "{also:?}");
 }
 
 /// A tile is asked of Maps at the zoom whose measured viewport holds it, the coordinate shifted so the

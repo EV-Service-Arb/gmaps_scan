@@ -62,8 +62,12 @@ cargo install --path gmaps_scan
 # --buy what it lacks bought of --via. A setup is JSON, as `gmaps_scan schema scan` describes it.
 gmaps_scan scan setup.json --buy --via data_for_seo -o read.json
 
-# Refit the ranking model over every ordering the work dir holds.
+# Refit the ranking model over every ordering the queries cache holds, and check it is worth painting.
 gmaps_scan fit
+gmaps_scan strength
+
+# Keep answers another queries cache holds, so none is bought twice.
+gmaps_scan take < answers.jsonl
 
 # Show the schema of a country's base.
 gmaps_scan schema base
@@ -81,7 +85,6 @@ nix run .#dev                # every location under every category the work dir 
 nix run .#dev -- -c gcid:plumber
 nix run .#dev -- --spend-real-quota-i-am-human # the panel pulls what is lacking, refreshes what is old, asking nothing first
 nix run .#dev -- --open      # in the browser: closing it there ends the server, ^C closes it there
-nix run .#dev -- --clean     # the first page starts with no tabs, instead of reopening those left open
 nix run .#help
 ```
 

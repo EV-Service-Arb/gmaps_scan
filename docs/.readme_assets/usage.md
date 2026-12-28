@@ -18,8 +18,12 @@
 # --buy what it lacks bought of --via. A setup is JSON, as `gmaps_scan schema scan` describes it.
 gmaps_scan scan setup.json --buy --via data_for_seo -o read.json
 
-# Refit the ranking model over every ordering the work dir holds.
+# Refit the ranking model over every ordering the queries cache holds, and check it is worth painting.
 gmaps_scan fit
+gmaps_scan strength
+
+# Keep answers another queries cache holds, so none is bought twice.
+gmaps_scan take < answers.jsonl
 
 # Show the schema of a country's base.
 gmaps_scan schema base

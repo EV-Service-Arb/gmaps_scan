@@ -1,65 +1,66 @@
-//! Every ordering a host holds, each read off what it is held under: the listing's term and where it is
-//! about. A place described, by a listing or its own ask, describes it as the freshest does.
+//! Every ordering a host holds, each read off what it is held under, and every description of a place.
 use std::time::SystemTime;
 
 use eyre::{Result, WrapErr};
-use gmaps_scan_core::{Key, Listed, Listee, Place, Status, rank::Shop};
-use indexmap::IndexMap;
+use gmaps_scan_core::{Key, Listed, Listee, Place, pack::Pack};
 
-use crate::{Ranking, Work};
+use crate::{Held, Ranking, Region};
 
-pub struct Harvest {
-	/// One per version of a listing held, of something.
-	pub rankings: Vec<Ranking>,
-	/// Every operational place an answer describes, as the freshest describing it does. One an answer
-	/// only names is not here.
-	pub shops: Vec<Shop>,
+/// All that is held of how Google orders places, for a fit to read.
+pub struct Evidence {
+	/// Every description an answer gave of a place, and when: a place many times over.
+	pub described: Vec<(Place, SystemTime)>,
+	pub observed: Vec<Observed>,
 }
 
-pub fn held(work: &Work) -> Result<Harvest> {
-	let mut answered = work.every()?;
+/// One version of an ordering of something.
+#[derive(Clone, Debug)]
+pub struct Observed {
+	pub at: SystemTime,
+	/// Google Maps' own list, not the Places API's.
+	pub by_maps: bool,
+	pub ranking: Ranking,
+}
+
+/// Off what is held alone, so it costs nothing.
+pub fn harvest(held: &dyn Held) -> Result<Evidence> {
+	let mut answered = held.every()?;
 	answered.sort_by(|x, y| x.at.cmp(&y.at).then_with(|| x.key.to_string().cmp(&y.key.to_string())));
-	let mut rankings = Vec::new();
-	let mut described: IndexMap<String, (Place, SystemTime)> = IndexMap::new();
-	let mut describe = |p: Place, at: SystemTime| {
-		if described.get(&p.id).is_none_or(|(_, then)| *then < at) {
-			described.insert(p.id.clone(), (p, at));
-		}
-	};
+	let (mut observed, mut described) = (Vec::new(), Vec::new());
 	for a in answered {
-		match a.key {
+		let (from, term, by_maps, places) = match a.key {
 			Key::Listing(l) => {
 				let listed: Listed = serde_json::from_value(a.answer).wrap_err_with(|| format!("the answer held under {} is no listing", l.term))?;
-				// an ordering of nothing identifies nothing
-				if listed.places.is_empty() {
-					continue;
-				}
-				rankings.push(Ranking {
-					from: l.around,
-					term: l.term,
-					ids: listed.places.iter().map(|p| p.id().to_owned()).collect(),
-				});
-				for p in listed.places {
-					if let Listee::Place(p) = p {
-						describe(p, a.at);
-					}
-				}
+				(Region::from(l.around), l.term, listed.by_maps(), listed.places)
 			}
-			Key::Place { id } => describe(serde_json::from_value(a.answer).wrap_err_with(|| format!("the place held as {id} is not one"))?, a.at),
-			Key::Pack(_) | Key::Keywords(_) | Key::Answer(_) => {}
+			Key::Pack(p) => {
+				let pack: Pack = serde_json::from_value(a.answer).wrap_err_with(|| format!("the answer held under {} is no pack", p.term))?;
+				(Region::Point(p.at), p.term, true, pack.places.into_iter().map(Listee::Place).collect())
+			}
+			Key::Place { id } => {
+				described.push((serde_json::from_value(a.answer).wrap_err_with(|| format!("the place held as {id} is not one"))?, a.at));
+				continue;
+			}
+			// no order of Google's places
+			Key::Keywords(_) | Key::Answer(_) => continue,
+		};
+		// an ordering of nothing identifies nothing
+		if places.is_empty() {
+			continue;
 		}
+		observed.push(Observed {
+			at: a.at,
+			by_maps,
+			ranking: Ranking {
+				from,
+				term,
+				ids: places.iter().map(|p| p.id().to_owned()).collect(),
+			},
+		});
+		described.extend(places.into_iter().filter_map(|p| match p {
+			Listee::Place(p) => Some((p, a.at)),
+			Listee::Id(_) => None,
+		}));
 	}
-	let shops = described
-		.into_values()
-		.filter(|(p, _)| !matches!(p.status, Some(Status::ClosedTemporarily | Status::ClosedPermanently)))
-		.map(|(p, _)| Shop {
-			id: p.id,
-			name: p.name,
-			n_rev: f64::from(p.reviews),
-			rating: p.rating,
-			lat: p.at[0],
-			lng: p.at[1],
-		})
-		.collect();
-	Ok(Harvest { rankings, shops })
+	Ok(Evidence { described, observed })
 }

@@ -53,12 +53,35 @@ pub fn tiers(c: &Category) -> Result<Vec<(String, f64)>> {
 /// produce these; the fit reads nothing else.
 #[derive(Clone, Debug)]
 pub struct Ranking {
-	/// Where it was asked from, which is what says who could have been returned: over a tile, a hard
-	/// filter with nobody standing in it, where distance is not defined and a coefficient fitted on it
-	/// would be measuring the tiling; near a searcher, who the ranking may reach past.
-	pub from: Around,
+	pub from: Region,
 	pub term: String,
 	pub ids: Vec<String>,
+}
+
+/// Where an ordering was asked from, which is what says who could have been in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Region {
+	/// A hard filter with nobody standing in it: distance is not defined, and a coefficient fitted on it
+	/// would be measuring the tiling.
+	Tile(Bbox),
+	/// A searcher at it, [lat, lon], whom the list may reach past.
+	Point([f64; 2]),
+}
+impl Region {
+	pub fn centre(self) -> [f64; 2] {
+		match self {
+			Self::Tile(b) => [(b.lat[0] + b.lat[1]) / 2., (b.lon[0] + b.lon[1]) / 2.],
+			Self::Point(at) => at,
+		}
+	}
+}
+impl From<Around> for Region {
+	fn from(a: Around) -> Self {
+		match a {
+			Around::Tile(b) => Self::Tile(b),
+			Around::Near { at, .. } => Self::Point(at),
+		}
+	}
 }
 
 /// The competitors, every ordering the listings that found them handed back, and what each listing
@@ -179,7 +202,7 @@ pub fn cached(category: &Category, tiles: Tiles, work: &Work) -> Result<Inventor
 					return;
 				}
 				obs.push(Ranking {
-					from: Around::Tile(b.node.tile),
+					from: Region::Tile(b.node.tile),
 					term: q.clone(),
 					ids: h.listed.places.iter().map(|p| p.id().to_owned()).collect(),
 				});

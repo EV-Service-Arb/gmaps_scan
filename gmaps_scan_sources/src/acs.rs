@@ -180,7 +180,7 @@ fn sharded(year: u16, work: &Work) -> Result<PathBuf> {
 	let boundaries = format!("https://www2.census.gov/geo/tiger/GENZ{year}/shp/{stem}.zip");
 	let release = format!("https://www2.census.gov/programs-surveys/acs/summary_file/{year}/table-based-SF");
 	let dir = work.derived("data/shards", &Work::digest(&[&boundaries, &release, &DEG.to_string(), &TABLES.join(",")]))?;
-	if dir.exists() {
+	if Sharding::whole(&dir)? {
 		return Ok(dir);
 	}
 	let mut out = Sharding::try_new(&dir)?;

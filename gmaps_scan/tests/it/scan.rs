@@ -4,11 +4,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gmaps_scan::{Work, scan, testing};
 use gmaps_scan_core::{
-	Area, Around, Ask, Country, Fields, Listing, Place, Sampling,
+	Around, Ask, Fields, Listing, Place, Profile,
 	ai::{self, Engine, Said, Tracked},
 	pack::{Pack, PackAt},
 	scan::{Answer, Device, Incomparable, Rank, Read, Setup, Shape, Source, Target, Verdict},
 };
+use gmaps_scan_sources::Region;
 
 use crate::{Answers, Dir, described, listed, named};
 
@@ -179,7 +180,6 @@ fn a_scan_figures_as_documented() {
 #[test]
 fn a_scans_answers_are_harvested() {
 	let (dir, held, s) = (Dir::new("scan_harvest"), Answers::default(), setup(20));
-	testing::fixture(&dir.0).unwrap();
 	let now = SystemTime::now();
 	for a in asks(&s, &work(&dir, &held, now)) {
 		held.answer(&a, ids(&["rival", "me"], 20), now);
@@ -189,18 +189,11 @@ fn a_scans_answers_are_harvested() {
 		held.answer(&a, crate::place(id, "Plomberie", 12), now);
 	}
 	assert_eq!(scan::read(&s, &work(&dir, &held, now)).unwrap().places.len(), 2);
-	let area = Area::Point {
-		slug: "around".into(),
-		country: Country::FR,
-		center: testing::CENTER,
-		radius_m: 3000.,
-		sampling: Sampling::Lattice,
-	};
-	let e = gmaps_scan::harvest(&[area], &Work::at(&dir.0, Box::new(held.clone()))).unwrap();
-	let from: Vec<Around> = e.iter().flat_map(|e| &e.rankings).map(|r| r.from).collect();
+	let e = gmaps_scan::harvest(&held).unwrap();
+	let from: Vec<Region> = e.observed.iter().map(|o| o.ranking.from).collect();
 	assert_eq!(from.len(), 16, "{from:?}");
-	assert!(from.iter().all(|r| matches!(r, Around::Near { .. })));
-	assert!(e[0].shops.iter().any(|s| s.id == "rival"), "the place held describes the rival");
+	assert!(from.iter().all(|r| matches!(r, Region::Point(_))));
+	assert!(e.described.iter().any(|(p, _)| p.id == "rival"), "the place held describes the rival");
 }
 
 /// A place a listing described, as DataForSEO's do, is described by it: nothing more is asked of it.
@@ -243,6 +236,7 @@ fn packed(id: &str, name: &str) -> Place {
 		website: None,
 		phone: None,
 		status: None,
+		profile: Profile::default(),
 		kind: Some(gmaps_scan_core::Kind::Category { id: None, label: "Plumber".into() }),
 	}
 }
@@ -353,6 +347,7 @@ fn a_scan_says_who_outranks_its_target_where() {
 		website: None,
 		phone: None,
 		status: None,
+		profile: Profile::default(),
 		kind: None,
 	};
 	let read = Read { setup: s, cells, places: vec![x] };

@@ -5,8 +5,8 @@
 //! A listing over a tile is Maps' "search this area": its list of what the viewport shows, at the zoom whose
 //! viewport holds the tile, the places outside the tile dropped. Maps' list reaches past its viewport (a
 //! chain's branch tens of km away), so the viewport is what [`VIEWPORT`] measured the bulk of a list in.
-use gmaps_scan_core::{Around, Ask, Kind, Listed, Listee, Listing, Place, Status};
-use gmaps_scan_dataforseo::{Account, NOTHING};
+use gmaps_scan_core::{Around, Ask, Listed, Listee, Listing, Place};
+use gmaps_scan_dataforseo::{Account, NOTHING, described, organic};
 use serde_json::{Value, json};
 
 use crate::Refused;
@@ -72,19 +72,6 @@ pub(crate) fn billed(answer: &Value) -> Result<f64, Refused> {
 		.ok_or_else(|| Refused::Run(format!("DataForSEO's answer no longer states its cost: {}", answer["cost"])))
 }
 
-/// A Maps SERP's organic places in its order, each as its item describes it.
-fn organic(answer: &Value) -> Result<Vec<Place>, Refused> {
-	let task = task(answer)?;
-	let changed = |why: String| Refused::Run(format!("DataForSEO's SERP no longer reads: {why}"));
-	let items = match &task["result"][0]["items"] {
-		Value::Null => return Ok(Vec::new()), // Maps found nothing there
-		items => items.as_array().ok_or_else(|| changed(format!("its items are not a list: {items}")))?,
-	};
-	let mut organic: Vec<&Value> = items.iter().filter(|i| i["type"] == "maps_search").collect();
-	organic.sort_by_key(|i| i["rank_group"].as_u64());
-	organic.into_iter().map(|i| described(i, &i["work_hours"]).map_err(changed)).collect()
-}
-
 /// A SERP read to `to` as a listing about `around`: a tile's, of the places inside it.
 pub(crate) fn listed(answer: &Value, around: Around, to: u8) -> Result<Listed, Refused> {
 	let mut places = organic(answer)?;
@@ -111,46 +98,8 @@ pub(crate) fn listed(answer: &Value, around: Around, to: u8) -> Result<Listed, R
 pub(crate) fn profiled(answer: &Value, id: &str) -> Result<Place, Refused> {
 	match &task(answer)?["result"][0]["items"][0] {
 		Value::Null => Err(Refused::Ask(format!("DataForSEO found no profile of {id}"))),
-		i => described(i, &i["work_time"]["work_hours"]).map_err(|why| Refused::Run(format!("DataForSEO's profile no longer reads: {why}"))),
+		i => described(i).map_err(|why| Refused::Run(format!("DataForSEO's profile no longer reads: {why}"))),
 	}
-}
-
-/// A place as a SERP item or a profile describes it: Places' id, else `cid:` and Google's CID; its hours'
-/// status in `hours`.
-fn described(i: &Value, hours: &Value) -> Result<Place, String> {
-	let text = |v: &Value| v.as_str().map(str::to_owned);
-	let id = match (i["place_id"].as_str(), i["cid"].as_str()) {
-		(Some(id), _) => id.to_owned(),
-		(None, Some(cid)) => format!("cid:{cid}"),
-		(None, None) => return Err(format!("an item names no place: {i}")),
-	};
-	Ok(Place {
-		name: text(&i["title"]).ok_or_else(|| format!("{id} has no title"))?,
-		at: [
-			i["latitude"].as_f64().ok_or_else(|| format!("{id} has no latitude"))?,
-			i["longitude"].as_f64().ok_or_else(|| format!("{id} has no longitude"))?,
-		],
-		address: text(&i["address"]),
-		rating: i["rating"]["value"].as_f64(),
-		reviews: match &i["rating"]["votes_count"] {
-			Value::Null => 0, // Maps gives no count where nobody reviewed it
-			n => n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| format!("{id}'s review count is {n}"))?,
-		},
-		website: text(&i["url"]),
-		phone: text(&i["phone"]),
-		status: match hours["current_status"].as_str() {
-			None => None,
-			Some("open" | "close") => Some(Status::Operational),
-			Some("temporarily_closed") => Some(Status::ClosedTemporarily),
-			Some("closed_forever") => Some(Status::ClosedPermanently),
-			Some(s) => return Err(format!("{id}'s status is {s:?}")),
-		},
-		kind: text(&i["category"]).map(|label| Kind::Category {
-			id: i["category_ids"][0].as_str().map(|c| format!("gcid:{c}")),
-			label,
-		}),
-		id,
-	})
 }
 
 /// Where a SERP of `around` is asked from, [lat, lon], and at what zoom: the tile inside [`VIEWPORT`], or

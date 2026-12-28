@@ -4,7 +4,7 @@
 mod acs;
 pub mod frame;
 pub mod grid;
-pub mod harvest;
+mod harvest;
 pub mod lattice;
 pub mod poi;
 pub mod probe;
@@ -13,6 +13,7 @@ pub mod work;
 
 pub use frame::Frame;
 pub use grid::GridSource;
+pub use harvest::{Evidence, Observed, harvest};
 pub use lattice::{Ground, Lattice};
-pub use poi::Ranking;
+pub use poi::{Ranking, Region};
 pub use work::{Answered, Held, Work};

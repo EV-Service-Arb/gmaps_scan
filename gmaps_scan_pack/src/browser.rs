@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use browser_manipulation::{Launch, ProxySettings, Robot, Viewport};
 use futures_util::StreamExt;
 use gmaps_scan_core::{
-	Kind, Place,
+	Kind, Place, Profile,
 	ask::Refused,
 	pack::{Pack, PackAt},
 	scan::Device,
@@ -332,6 +332,7 @@ fn place(p: &Value) -> Result<Place, &'static str> {
 		website: None,
 		phone: None,
 		status: None,
+		profile: Profile::default(),
 		id,
 	})
 }

@@ -15,8 +15,8 @@ use std::{
 use clap::{Parser, Subcommand, ValueEnum};
 use eyre::{Result, WrapErr};
 use gmaps_scan::{Base, Work};
-use gmaps_scan_core::{Area, Category, Definition, Reach};
-use gmaps_scan_rank::{League, Observed, Ordering, fit, pooled};
+use gmaps_scan_core::{Category, Definition, Reach};
+use gmaps_scan_rank::{Corpus, League, fit::Fit};
 use settings::{AppConfig, SettingsCommand, SettingsFlags};
 use sha2::{Digest, Sha256};
 
@@ -31,13 +31,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-	/// Refit the ranking model over every ordering the queries cache holds inside an area the work dir
-	/// studied, and print the table that goes into `gmaps_scan_core::rank::COEF`
+	/// Refit the ranking model over every ordering the queries cache holds, and print the table that goes into `gmaps_scan_core::rank::COEF`
 	Fit,
 	/// Which scoring model earns the map: every entrant cross-validated over the same orderings, held
 	/// out by the region each was asked from. Reads what is held only, so it costs nothing. `fit`
 	/// produces the constant; this produces the argument for which constant
 	Strength,
+	/// Keep answers another queries cache holds, so none is bought twice: JSON lines on stdin, a version of an
+	/// answer each, `{"key", "answer", "fetched_us", "node"}`
+	Take,
 	/// Which towns in a country are worth a study: something the cadastre draws, counted per
 	/// administrative unit and divided by whatever the statistical grid publishes, as one HTML map
 	Misc {
@@ -149,16 +151,19 @@ fn main() -> Result<()> {
 			Ok(())
 		}
 		Cmd::Fit => {
-			let fit: fit::Fit = observed(&work)?.iter().collect();
+			let fit = Fit::from(&corpus(&cfg.queries_cache)?);
 			report(fit.stats());
 			fit.check()
 		}
 		Cmd::Strength => {
-			let observed = observed(&work)?;
-			let orderings: Vec<Ordering> = observed.iter().flat_map(Observed::orderings).collect();
-			let league = League::run(&pooled(&observed)?, &orderings)?;
+			let league = League::run(&corpus(&cfg.queries_cache)?)?;
 			report(league.stats());
 			league.check()
+		}
+		Cmd::Take => {
+			let (kept, of) = cache::Cache::open(&cfg.queries_cache)?.take(std::io::stdin().lock())?;
+			eprintln!("{kept} of {of} versions were not held yet");
+			Ok(())
 		}
 		Cmd::View {
 			of,
@@ -283,20 +288,9 @@ fn scanned(read: &gmaps_scan_core::scan::Read) -> String {
 	o
 }
 
-/// Every ordering held, read in the context of the areas the work dir's definitions are over.
-fn observed(work: &Work) -> Result<Vec<Observed>> {
-	let mut areas: Vec<Area> = Vec::new();
-	for def in studied(&work.path().join("studies"))? {
-		if !areas.contains(&def.area) {
-			areas.push(def.area);
-		}
-	}
-	let observed = gmaps_scan::harvest(&areas, work)?
-		.into_iter()
-		.map(|e| Observed::try_new(e.shops, e.places, &e.rankings))
-		.collect::<Result<Vec<_>>>()?;
-	eyre::ensure!(!observed.is_empty(), "no ordering held was asked inside an area the work dir has studied");
-	Ok(observed)
+/// Every ordering the queries cache at `path` holds.
+fn corpus(path: &Path) -> Result<Corpus> {
+	Corpus::try_new(gmaps_scan::harvest(&cache::Cache::open(path)?)?)
 }
 
 /// Sorts by label, and marks each label two items share with its item's `@<id8>`.
@@ -384,7 +378,7 @@ fn report(stats: indexmap::IndexMap<String, String>) {
 
 #[cfg(test)]
 mod tests {
-	use gmaps_scan_core::{Country, Excluded, Gcid, Keyword, LatLng, Sampling};
+	use gmaps_scan_core::{Area, Country, Excluded, Gcid, Keyword, LatLng, Sampling};
 
 	use super::*;
 

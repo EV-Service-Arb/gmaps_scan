@@ -58,7 +58,7 @@ pub fn cached(work: &Work, plan: &[Ask]) -> Result<Vec<Asked>> {
 				match poi::Read::of(work, &Key::Listing(listing.clone()), Kind::Ordering)?.filter(|r| r.fresh && covers(&r.listed, *depth, *fields)) {
 					Some(r) => Asked::Held(
 						Ranking {
-							from: listing.around,
+							from: listing.around.into(),
 							term: listing.term.clone(),
 							ids: r.listed.places.iter().take(usize::from(*depth)).map(|p| p.id().to_owned()).collect(),
 						},

@@ -25,7 +25,6 @@ filesystem; wasm-safe.
   disagrees.
 - [`Expr`] — the arithmetic a study writes in TOML, over those column names. The callable surface is
   `max`, `min`, `clamp`, `sqrt`, `pow` and nothing else.
-- [`rank`] — five features off a business and a query, one Plackett–Luce likelihood over observed
-  orderings, and [`rank::COEF`], which `gmaps_scan fit` regenerates. [`rank::Feats`] extracts,
+- [`rank`] — five features off a business and a query, and [`rank::COEF`], which `gmaps_scan fit` regenerates. [`rank::Feats`] extracts,
   [`rank::Rank`] scores, and only the second one checks the coefficients: the fit has to be able to
-  read features before it has any. No optimiser lives here: `gmaps_scan_rank` holds that, and this crate is wasm-safe because it does not.
+  read features before it has any. The likelihood and the optimiser are `gmaps_scan_rank`'s, which keeps this crate wasm-safe.

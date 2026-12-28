@@ -1,18 +1,33 @@
 //! The billed answers, each under its ask's key and beside, for a lattice's listing, the node it was asked
 //! from: placement's own queries cache, one sqlite file (settings' `queries_cache`).
 use std::{
+	io::BufRead,
 	path::Path,
 	time::{Duration, SystemTime},
 };
 
 use eyre::{Result, WrapErr};
 use gmaps_scan::{Answered, Held};
-use gmaps_scan_core::{Ask, Key, Node, grid::Bbox};
+use gmaps_scan_core::{Ask, Key, Listed, Node, Place, grid::Bbox, pack::Pack};
 use rusqlite::{Connection, OptionalExtension};
+use serde::Deserialize;
 
-/// `PRAGMA user_version` of the layout below. Those before it held answers under a request's URL and body,
-/// which `tmp/rekey_queries_cache.rs` rekeys once.
-const VERSION: i64 = 4;
+/// `PRAGMA user_version` of the layout below. [`LATEST_ALONE`] is brought to it as it is opened; those before
+/// held answers under a request's URL and body, which `tmp/rekey_queries_cache.rs` rekeys once.
+const VERSION: i64 = 5;
+/// The layout that kept an answer's latest version alone.
+const LATEST_ALONE: i64 = 4;
+/// Every version of every answer: one asked again is a row beside the last.
+const LAYOUT: &str = "CREATE TABLE answers (
+		key TEXT NOT NULL,
+		fetched_us INTEGER NOT NULL,
+		answer TEXT NOT NULL CHECK (json_valid(answer)),
+		lat REAL,
+		lng REAL,
+		node TEXT CHECK (node IS NULL OR json_valid(node)),
+		PRIMARY KEY (key, fetched_us)
+	 ) STRICT;
+	 CREATE INDEX answers_at ON answers (lat, lng);";
 
 pub struct Cache(Connection);
 impl Cache {
@@ -28,19 +43,20 @@ impl Cache {
 			(VERSION, _) => {}
 			(0, false) => {
 				let tx = db.transaction()?;
+				tx.execute_batch(&format!("{LAYOUT} PRAGMA user_version = {VERSION};"))?;
+				tx.commit().wrap_err_with(|| format!("creating the queries cache at {}", path.display()))?;
+			}
+			(LATEST_ALONE, true) => {
+				let tx = db.transaction()?;
 				tx.execute_batch(&format!(
-					"CREATE TABLE answers (
-						key TEXT PRIMARY KEY,
-						answer TEXT NOT NULL CHECK (json_valid(answer)),
-						fetched_us INTEGER NOT NULL,
-						lat REAL,
-						lng REAL,
-						node TEXT CHECK (node IS NULL OR json_valid(node))
-					 ) STRICT;
-					 CREATE INDEX answers_at ON answers (lat, lng);
+					"ALTER TABLE answers RENAME TO latest;
+					 DROP INDEX answers_at;
+					 {LAYOUT}
+					 INSERT INTO answers (key, fetched_us, answer, lat, lng, node) SELECT key, fetched_us, answer, lat, lng, node FROM latest;
+					 DROP TABLE latest;
 					 PRAGMA user_version = {VERSION};"
 				))?;
-				tx.commit().wrap_err_with(|| format!("creating the queries cache at {}", path.display()))?;
+				tx.commit().wrap_err_with(|| format!("bringing the queries cache at {} to layout {VERSION}", path.display()))?;
 			}
 			(v, _) => eyre::bail!(
 				"{} is the queries cache's layout {v}, which this build reads only once `tmp/rekey_queries_cache.rs` rekeyed it",
@@ -50,34 +66,72 @@ impl Cache {
 		Ok(Self(db))
 	}
 
-	/// `answer` to `ask`, fetched at `at`, in place of what its key held. One asked again keeps the node it
-	/// was first asked from.
+	/// `answer` to `ask`, fetched at `at`, beside every version its key holds.
 	pub fn keep(&self, ask: &Ask, answer: &serde_json::Value, at: SystemTime) -> Result<()> {
 		let us = i64::try_from(at.duration_since(SystemTime::UNIX_EPOCH).wrap_err("fetched before 1970")?.as_micros())?;
-		let (key, node) = (ask.key().to_string(), ask.node());
-		self.0
+		let key = ask.key();
+		eyre::ensure!(self.version(&key, answer, us, ask.node())?, "{key} is held already as of {us} µs");
+		Ok(())
+	}
+
+	/// Each version of `lines` (JSON lines of `{key, answer, fetched_us, node}`) this lacks, kept as of its own
+	/// fetch, all or none: how many, of how many.
+	pub fn take(&mut self, lines: impl BufRead) -> Result<(usize, usize)> {
+		let tx = self.0.unchecked_transaction()?;
+		let (mut kept, mut of) = (0, 0);
+		for (n, line) in lines.lines().enumerate() {
+			let l: Line = serde_json::from_str(&line?).wrap_err_with(|| format!("line {} is no version of an answer", n + 1))?;
+			match &l.key {
+				Key::Listing(_) => drop(Listed::deserialize(&l.answer).wrap_err_with(|| format!("line {}: {} answered with no listing", n + 1, l.key))?),
+				Key::Place { .. } => drop(Place::deserialize(&l.answer).wrap_err_with(|| format!("line {}: {} answered with no place", n + 1, l.key))?),
+				Key::Pack(_) => drop(Pack::deserialize(&l.answer).wrap_err_with(|| format!("line {}: {} answered with no pack", n + 1, l.key))?),
+				Key::Keywords(_) | Key::Answer(_) => eyre::bail!("line {}: {} is nothing this tool asks", n + 1, l.key),
+			}
+			kept += usize::from(self.version(&l.key, &l.answer, l.fetched_us, l.node)?);
+			of += 1;
+		}
+		tx.commit()?;
+		Ok((kept, of))
+	}
+
+	/// Whether it was not held yet.
+	fn version(&self, key: &Key, answer: &serde_json::Value, us: i64, node: Option<Node>) -> Result<bool> {
+		let kept = self
+			.0
 			.execute(
-				"INSERT INTO answers (key, answer, fetched_us, lat, lng, node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-				 ON CONFLICT (key) DO UPDATE SET answer = excluded.answer, fetched_us = excluded.fetched_us",
+				"INSERT INTO answers (key, fetched_us, answer, lat, lng, node) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
 				(
-					&key,
-					answer.to_string(),
+					key.to_string(),
 					us,
+					answer.to_string(),
 					node.map(|n| n.at[0]),
 					node.map(|n| n.at[1]),
 					node.map(|n| serde_json::to_string(&n)).transpose()?,
 				),
 			)
 			.wrap_err_with(|| format!("keeping the answer to {key}"))?;
-		Ok(())
+		Ok(kept == 1)
 	}
+}
+
+/// One version of an answer, as a cache hands it to another: a line of JSON.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Line {
+	key: Key,
+	answer: serde_json::Value,
+	fetched_us: i64,
+	/// The lattice node it was asked from; null where none was.
+	node: Option<Node>,
 }
 
 impl Held for Cache {
 	fn held(&self, key: &Key) -> Result<Option<(serde_json::Value, SystemTime)>> {
 		let row: Option<(String, i64)> = self
 			.0
-			.query_row("SELECT answer, fetched_us FROM answers WHERE key = ?1", [key.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))
+			.query_row("SELECT answer, fetched_us FROM answers WHERE key = ?1 ORDER BY fetched_us DESC LIMIT 1", [key.to_string()], |r| {
+				Ok((r.get(0)?, r.get(1)?))
+			})
 			.optional()
 			.wrap_err_with(|| format!("reading the answer to {key}"))?;
 		row.map(|(answer, us)| answered(key, &answer, us)).transpose()
@@ -155,6 +209,33 @@ mod tests {
 		assert_eq!(cache.held(&ask("missing", Some(node)).key()).unwrap(), None);
 		assert_eq!(cache.nodes(node.tile).unwrap(), vec![node]);
 		assert_eq!(cache.every().unwrap().len(), 2);
+
+		let again = serde_json::json!({"places": [{"id": "a"}], "depth": 20, "more": false});
+		let later = fetched + Duration::from_secs(60);
+		cache.keep(&ask("kept", Some(node)), &again, later).unwrap();
+		assert_eq!(cache.held(&ask("kept", Some(node)).key()).unwrap(), Some((again.clone(), later)), "the latest serves");
+		assert_eq!(cache.every().unwrap().len(), 3, "and the one before it stays");
+
+		// as a cache was laid out while it kept the latest alone
+		cache
+			.0
+			.execute_batch(
+				"DROP INDEX answers_at; ALTER TABLE answers RENAME TO v5;
+				 CREATE TABLE answers (key TEXT PRIMARY KEY, answer TEXT NOT NULL, fetched_us INTEGER NOT NULL, lat REAL, lng REAL, node TEXT) STRICT;
+				 INSERT INTO answers SELECT key, answer, max(fetched_us), lat, lng, node FROM v5 GROUP BY key; DROP TABLE v5;
+				 CREATE INDEX answers_at ON answers (lat, lng); PRAGMA user_version = 4;",
+			)
+			.unwrap();
+		drop(cache);
+		let mut cache = Cache::open(&path).unwrap();
+		assert_eq!(cache.held(&ask("kept", Some(node)).key()).unwrap(), Some((again.clone(), later)));
+		assert_eq!(cache.nodes(node.tile).unwrap(), vec![node]);
+
+		let line = serde_json::json!({"key": ask("kept", None).key(), "answer": listed, "fetched_us": 1_790_000_000_123_456_i64, "node": null}).to_string();
+		let told = format!("{line}\n{line}\n");
+		assert_eq!(cache.take(told.as_bytes()).unwrap(), (1, 2), "a version held is not taken twice");
+		assert_eq!(cache.every().unwrap().len(), 3);
+		assert!(cache.take(&b"{}"[..]).is_err());
 		drop(cache);
 		for suffix in ["", "-wal", "-shm"] {
 			match std::fs::remove_file(format!("{}{suffix}", path.display())) {

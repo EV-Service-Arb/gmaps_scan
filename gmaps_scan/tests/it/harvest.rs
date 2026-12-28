@@ -3,10 +3,12 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use gmaps_scan::{harvest, testing};
-use gmaps_scan_core::{Area, Around, Ask, Country, Fields, LatLng, Listing, Node, Sampling, grid::Bbox};
+use gmaps_scan_core::{Around, Ask, Fields, Listing, Node, grid::Bbox, pack::PackAt, scan::Device};
+use gmaps_scan_rank::Corpus;
+use gmaps_scan_sources::Region;
 use serde_json::Value;
 
-use crate::{Answers, Dir, described, listed, named};
+use crate::{Answers, described, listed, named, place};
 
 const TILE: Bbox = Bbox {
 	lat: [45.775, 45.785],
@@ -23,8 +25,6 @@ fn listing(term: &str, around: Around) -> Listing {
 
 #[test]
 fn every_held_ordering_is_read_off_its_key() {
-	let dir = Dir::new("harvest");
-	testing::fixture(&dir.0).unwrap();
 	let held = Answers::default();
 	let node = Node {
 		at: [testing::CENTER.lat, testing::CENTER.lng],
@@ -61,28 +61,49 @@ fn every_held_ordering_is_read_off_its_key() {
 	let lyon = Around::Near { at: [45.76, 4.83], radius_m: 300. };
 	keep(listing("plombier", lyon), listed(vec![described("e", "e", 1), described("f", "f", 1)], 20, false), 6);
 
-	let area = Area::Point {
-		slug: "point".into(),
-		country: Country::FR,
-		center: LatLng { lat: 45.78, lng: 3.07 },
-		radius_m: testing::RADIUS_M,
-		sampling: Sampling::Lattice,
+	let maps = |id: &str, reviews: u32| {
+		let mut p = place(id, id, reviews);
+		p["kind"] = serde_json::json!({"category": {"id": null, "label": "Plombier"}});
+		p
 	};
-	let work = gmaps_scan::Work::at(&dir.0, Box::new(held.clone()));
-	let e = harvest(&[area], &work).unwrap();
-	assert_eq!(e.len(), 1, "one area holds them");
-	let mut got: Vec<(Around, &str, Vec<&str>)> = e[0].rankings.iter().map(|r| (r.from, r.term.as_str(), r.ids.iter().map(String::as_str).collect())).collect();
-	got.sort_by(|a, b| a.2.cmp(&b.2));
+	held.answer(
+		&Ask::Pack(PackAt {
+			term: "plombier".into(),
+			at: [45.781, 3.071],
+			zoom: 15,
+			device: Device::Mobile,
+			language: "fr".into(),
+			depth: 20,
+		}),
+		serde_json::json!({"places": [maps("c", 7), maps("a", 31)]}),
+		UNIX_EPOCH + Duration::from_secs(1_800_000_007),
+	);
+
+	let e = harvest(&held).unwrap();
+	let mut got: Vec<(Region, &str, bool, Vec<&str>)> = e
+		.observed
+		.iter()
+		.map(|o| (o.ranking.from, o.ranking.term.as_str(), o.by_maps, o.ranking.ids.iter().map(String::as_str).collect()))
+		.collect();
+	got.sort_by(|a, b| a.3.cmp(&b.3));
 	assert_eq!(
 		got,
 		[
-			(Around::Tile(TILE), "chauffagiste", vec!["a", "b", "c"]),
-			(near, "plombier", vec!["a", "c"]),
-			(Around::Tile(TILE), "chauffagiste", vec!["b", "a"]),
+			(Region::Tile(TILE), "chauffagiste", false, vec!["a", "b", "c"]),
+			(Region::Point([45.78, 3.07]), "plombier", false, vec!["a", "c"]),
+			(Region::Tile(TILE), "chauffagiste", false, vec!["b", "a"]),
+			(Region::Point([45.781, 3.071]), "plombier", true, vec!["c", "a"]),
+			(Region::Point([45.76, 4.83]), "plombier", false, vec!["e", "f"]),
 		],
-		"each version of a listing; a listing of nothing, nothing; and an ordering asked outside every area is not this one's"
+		"each version of a listing, and a pack; a listing of nothing, nothing"
 	);
-	let a = e[0].shops.iter().find(|s| s.id == "a").expect("a is described");
-	assert_eq!(a.n_rev, 30., "a place is as its freshest description says");
-	assert!(!e[0].places.is_empty(), "the area's labels are its grid's");
+
+	let corpus = Corpus::try_new(e).unwrap();
+	let reviews: Vec<(&str, Vec<u32>)> = corpus
+		.orderings()
+		.iter()
+		.filter(|o| o.term == "chauffagiste")
+		.map(|o| (o.biz[0].id.as_str(), o.biz.iter().filter(|b| b.id == "a").map(|b| b.reviews).collect()))
+		.collect();
+	assert_eq!(reviews, [("a", vec![3]), ("b", vec![30])], "each ordering reads a place as it was then");
 }
