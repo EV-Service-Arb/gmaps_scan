@@ -114,6 +114,21 @@
             ''} "$@"
           '';
         };
+        # `study [dev's arguments]` — the GUI, beside the pages it is read against
+        study = pkgs.writeShellApplication {
+          name = "study";
+          runtimeInputs = with pkgs; [ curl util-linux xdg-utils ];
+          text = ''
+            mapfile -t pages < "''${XDG_CONFIG_HOME:-$HOME/.config}/gmaps_scan/study_pages"
+            gui=http://localhost:${toString SA_PORTS}
+            served=
+            if curl -sf -m 3 -o /dev/null "$gui/studies.json"; then served=1; pages+=("$gui"); fi
+            for page in "''${pages[@]}"; do
+              setsid -f xdg-open "$page" # it may become the browser itself, which ^C here would end whole
+            done
+            [ -n "$served" ] || exec ${lib.getExe dev} --open "$@"
+          '';
+        };
         help = pkgs.writeShellApplication {
           name = "help";
           text = ''
@@ -127,6 +142,9 @@
                                             with which the panel pulls what is lacking and refreshes what is old.
                                             --open: in the default browser; closing it there ends the server,
                                             ^C closes it there. The tabs left open reopen, unless --clean
+            nix run .#study -- [dev's arguments]
+                                            dev --open, or the GUI already served, beside every page named in
+                                            $XDG_CONFIG_HOME/gmaps_scan/study_pages, a URL a line
             nix run .#misc <country> <tally>  which towns in a country to write a study about at all:
                                             pool | building | parcel per --per column, --floor to skip hamlets
             nix run .#help                  this
@@ -140,6 +158,7 @@
       {
         apps = {
           dev = { type = "app"; program = pkgs.lib.getExe dev; };
+          study = { type = "app"; program = pkgs.lib.getExe study; };
           misc = { type = "app"; program = pkgs.lib.getExe misc; };
           help = { type = "app"; program = pkgs.lib.getExe help; };
         };
